@@ -13,6 +13,28 @@ FIXTURES = "tests/fixtures/sample_targets.py"
 FIXTURES_ABS = Path(FIXTURES).resolve()
 
 
+def test_help_announces_sninja_migration():
+    result = CliRunner().invoke(main, ["--help"], terminal_width=120)
+    assert result.exit_code == 0, result.output
+    assert "final stimela-ninja release" in result.stdout
+    assert "use the sninja command" in result.stdout
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+def test_migration_notice_preserves_version_output(terminal, monkeypatch):
+    from shinobi import __version__
+
+    with CliRunner().isolation() as (stdout, stderr, _):
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: terminal)
+        main.main(["version"], standalone_mode=False)
+
+    assert stdout.getvalue().decode() == f"{__version__}\n"
+    if terminal:
+        assert "final stimela-ninja release" in stderr.getvalue().decode()
+    else:
+        assert stderr.getvalue() == b""
+
+
 # -- ninja compile (offload) --
 
 

@@ -1,6 +1,19 @@
 Stimela Ninja
 =============
 
+.. important::
+
+   This is the final release of ``stimela-ninja``. The project is moving to
+   `sninja <https://github.com/shinobi-dosho/sninja>`_, with a new PyPI
+   package and command of the same name. When ``sninja`` is available,
+   replace the old package in your Python environment::
+
+       python -m pip uninstall stimela-ninja
+       python -m pip install sninja
+
+   This release installs the ``ninja`` command. After migrating, use
+   ``sninja`` in your commands and scripts. In Python, import ``shinobi``.
+
 **Stimela Ninja** helps you turn radio astronomy processing tasks into
 repeatable pipelines. Connect tools such as WSClean, CASA and QuartiCal in a
 Python recipe, then run it from the command line.

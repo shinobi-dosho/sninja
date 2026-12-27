@@ -25,6 +25,12 @@ if [[ "$lane" == main ]]; then
     git -C "$checkout" checkout --detach FETCH_HEAD
     bash .github/scripts/install-candidate-pair.sh "$checkout"
 else
+    # The development lock uses a Git checkout. Exercise the index release
+    # with the same version that release.yml installs in the wheel smoke job.
+    dosho_version=$(uv run --no-sync python -c 'from importlib.metadata import version; print(version("dosho"))')
+    python=$(uv run --no-sync python -c 'import sys; print(sys.executable)')
+    uv pip install --python "$python" --reinstall --no-deps "dosho==$dosho_version"
+
 uv run --no-sync python - <<'PY'
 import importlib.metadata as metadata
 from pathlib import Path
@@ -35,6 +41,7 @@ import shinobi
 repo = Path.cwd().resolve()
 assert Path(shinobi.__file__).resolve().is_relative_to(repo / "src"), shinobi.__file__
 assert metadata.version("dosho") == dosho.__version__
+assert metadata.distribution("dosho").read_text("direct_url.json") is None
 
 print(f"shinobi: {shinobi.__file__}")
 print(f"dosho {dosho.__version__}: {dosho.__file__}")

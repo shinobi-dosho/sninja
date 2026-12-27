@@ -44,7 +44,10 @@ from shinobi.steps.dispatch import _dispatch, _prepare_step_preview
 from shinobi.steps.schema import Cab, Recipe, Scope, StepRef, paths_overlap
 
 
-@click.group()
+_MIGRATION_NOTICE = "This is the final stimela-ninja release. Install sninja and use the sninja command for future releases."
+
+
+@click.group(help=f"ninja -- the shinobi (Stimela Ninja) CLI.\n\n{_MIGRATION_NOTICE}")
 @click.option("--config", "config_file", default=None, help="Path to a config file.")
 @click.option("--backend", "backend", default=None, help="Override the default backend.")
 @click.option("--log-file", "log_file", default=None, help="Log filename, created under the log directory. Overrides AppConfig.log.file.")
@@ -65,7 +68,9 @@ def main(
     log_dir: str | None,
     log_level: str | None,
 ) -> None:
-    """ninja -- the shinobi (Stimela Ninja) CLI."""
+    if sys.stderr.isatty():
+        click.echo(_MIGRATION_NOTICE, err=True)
+
     overrides: dict = {}
     if backend:
         # Checked here, at the door, because an unrecognised name does not
