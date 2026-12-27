@@ -33,6 +33,7 @@ def discover(items: list[str]) -> Values:
 """
 
 _TOOL = """import argparse
+import os
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
@@ -54,6 +55,16 @@ if args.value in {'link-file', 'link-tree', 'extra-link'}:
         Path(args.prefix + '.extra').symlink_to(backing)
 else:
     product.write_text(args.value)
+    if args.value in {'scratch-link', 'scratch-special', 'write-link'}:
+        temporary = Path(args.temp_dir)
+        backing = temporary / 'payload'
+        backing.write_text('fixture')
+        if args.value == 'scratch-link':
+            (temporary / 'member').symlink_to(backing.resolve())
+        elif args.value == 'scratch-special':
+            os.mkfifo(temporary / 'member')
+        else:
+            Path(args.prefix).symlink_to(backing.resolve())
 if args.value == 'partial':
     raise SystemExit(5)
 """
@@ -64,7 +75,7 @@ class Inputs(BaseModel):
 
 
 class CabInputs(BaseModel):
-    value: Literal["a", "b", "partial", "link-file", "link-tree", "extra-link"]
+    value: Literal["a", "b", "partial", "link-file", "link-tree", "extra-link", "scratch-link", "scratch-special", "write-link"]
     prefix: str
     temp_dir: Path
     label: str | None = None
@@ -73,6 +84,10 @@ class CabInputs(BaseModel):
 
 class CabOutputs(BaseModel):
     path: Path
+
+
+class RelativeScratchInputs(CabInputs):
+    temp_dir: str
 
 
 class WithFamily(CabOutputs):
@@ -304,7 +319,10 @@ def test_declared_write_hardlinks_are_refused(bounded, relative):
     assert file.read_text() == "before"
 
 
-def test_worker_rechecks_hardlinks_after_batch_validation(bounded):
+@pytest.mark.parametrize("kind", ["hard-linked file", "symlink", "special file"])
+def test_worker_rechecks_writable_trees_after_batch_validation(bounded, kind):
+    import os
+
     _, _, _, work = bounded
     directory = prepare_mixed(_freeze(bounded, ["a"]), submission_root=work / "submitted")
     _child(directory, "run", 0, 0)
@@ -313,8 +331,16 @@ def test_worker_rechecks_hardlinks_after_batch_validation(bounded):
     output = work / "slot-0/out.txt"
     output.parent.mkdir()
     output.write_text("before")
-    (work / "other").hardlink_to(output)
-    assert "hard-linked file" in _child(directory, "run", 1, 0, ok=False).stderr
+    if kind == "hard-linked file":
+        (work / "other").hardlink_to(output)
+    else:
+        temp = work / "slot-0/tmp"
+        temp.mkdir()
+        if kind == "symlink":
+            (temp / "member").symlink_to(output)
+        else:
+            os.mkfifo(temp / "member")
+    assert kind in _child(directory, "run", 1, 0, ok=False).stderr
     assert output.read_text() == "before"
 
 
@@ -403,6 +429,56 @@ def test_products_are_rechecked_after_harvest_before_caching(bounded, monkeypatc
     with pytest.raises(BundleError, match="scatter product contains a hard-linked file"):
         recipe(values=["a"], _config=config, sandbox=True)
     assert get_cache_manifest(config.cache.dir).entry("bounded.write[0]") is None
+
+
+@pytest.mark.parametrize("sandbox", [False, True])
+@pytest.mark.parametrize("value", ["scratch-link", "scratch-special", "write-link"])
+def test_scratch_and_explicit_write_paths_are_verified_without_harvesting(bounded, sandbox, value):
+    from shinobi.cache import get_cache_manifest
+
+    recipe, config, _, work = bounded
+    ref = recipe.steps[1]
+    if sandbox:
+        # A string-valued write target stays relative to the sandbox. The
+        # ordinary Path input in the fixture targets the workspace directly.
+        ref.step = ref.step.model_copy(update={"inputs_model": RelativeScratchInputs})
+        ref.params["temp_dir"] = list(map(str, ref.params["temp_dir"]))
+    with pytest.raises(BundleError, match="scatter product contains a (symlink|special file)"):
+        recipe(values=[value], _config=config, sandbox=sandbox)
+    if sandbox:
+        assert not (work / "slot-0/out.txt").exists()
+    assert get_cache_manifest(config.cache.dir).entry("bounded.write[0]") is None
+
+
+@pytest.mark.parametrize("case", ["traversal", "symlink-parent", "preexisting-symlink", "preexisting-special"])
+def test_inadmissible_write_paths_fail_during_planning(bounded, case):
+    import os
+
+    recipe, config, _, work = bounded
+    ref = recipe.steps[1]
+    if case == "traversal":
+        ref.params["prefix"][0] = "slot-0/../slot-0/out"
+        diagnostic = "parent traversal"
+    elif case == "symlink-parent":
+        (work / "target").mkdir()
+        (work / "slot-0").symlink_to(work / "target", target_is_directory=True)
+        diagnostic = "symlink"
+    else:
+        temp = work / "slot-0/tmp"
+        temp.mkdir(parents=True)
+        if case == "preexisting-symlink":
+            backing = temp / "regular"
+            backing.write_text("fixture")
+            (temp / "member").symlink_to(backing)
+            diagnostic = "symlink"
+        else:
+            os.mkfifo(temp / "member")
+            diagnostic = "special file"
+    with pytest.raises(BundleError, match=diagnostic):
+        _freeze(bounded, ["a"])
+    with pytest.raises(BundleError, match=diagnostic):
+        recipe(values=["a"], _config=config)
+    assert not (work / "slot-0/out.txt").exists()
 
 
 def test_aliasing_rejected_before_submission(bounded):

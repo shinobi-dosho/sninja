@@ -149,7 +149,7 @@ def plan_mixed(bundle):
 
 def plan_declared(recipe, values, workspace, digest="local", *, config=None, cache_dir=None, callable_steps=frozenset(), backend=None):
     from shinobi.ownership import scope_path_accesses, _resolved_leaf_inputs
-    from shinobi.offload._mixed_scatter import capacity_slices, check_profile, declared_image_paths, effective_cache_paths, footprint, overlaps_protected
+    from shinobi.offload._mixed_scatter import capacity_slices, check_profile, check_writable_paths, declared_image_paths, effective_cache_paths, footprint, overlaps_protected
     from shinobi.offload.slurm import _require_static_write_declarations
     from shinobi.steps.schema import static_wiring_values, gathered_output_values, planned_output_values
 
@@ -164,6 +164,7 @@ def plan_declared(recipe, values, workspace, digest="local", *, config=None, cac
     units = []
     validated_scatter = []
     dynamic_scatter = []
+    pending_path_checks = []
     closure_cache = {}
     opaque = {ref.name for ref in recipe.steps if not isinstance(ref.step, Cab) or ref.step.wranglers or ref.func is not None} | callable_steps
     for index in graph.topological_indices():
@@ -223,7 +224,9 @@ def plan_declared(recipe, values, workspace, digest="local", *, config=None, cac
             name = f"{recipe.name}.{ref.name}" + (f"[{number}]" if ref.scatter else "")
             unit_scope = ref.step.model_copy(update={"name": name})
             if bounded:
-                accesses = footprint(unit_scope, one, workspace, deferred=deferred, closure_cache=closure_cache, images=images, metadata_paths=cache_paths)
+                accesses = footprint(
+                    unit_scope, one, workspace, deferred=deferred, closure_cache=closure_cache, images=images, metadata_paths=cache_paths, pending_path_checks=pending_path_checks
+                )
                 units.append(Unit(step_index=index, slice_index=number, name=name, known=pack(one), accesses=accesses))
                 continue
             for leaf, leaf_inputs, unresolved in _resolved_leaf_inputs(ref.step, one, step_inputs={}, workspace=workspace, unresolved_inputs=deferred):
@@ -275,6 +278,10 @@ def plan_declared(recipe, values, workspace, digest="local", *, config=None, cac
                 continue
             raise BundleError(f"independent allocations {first.name!r} and {second.name!r} overlap writable paths: {Path(*prior)}, {Path(*parts)}")
         active.append((parts, index, writes))
+    # Report canonical collisions between allocations before rejecting an
+    # otherwise disjoint write whose lexical path contains an alias.
+    for name, paths in pending_path_checks:
+        check_writable_paths(name, paths)
     return MixedPlan(
         bundle_digest=digest,
         units=tuple(units),

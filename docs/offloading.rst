@@ -110,10 +110,11 @@ explicit destinations, implicit outputs, scratch, harvest, finite product
 families and the MS closure. Slots may share read-only paths. Scientific inputs
 that affect the footprint have to resolve before submission, and a write may
 not overlap another slot, a protected read, a container image, or workflow
-storage, including the caches of sibling and nested scopes. Existing
-hard-linked files in writable destinations are refused. Bounded products with
-symlinks, hard links or special files are refused before harvest and before
-publishing results or cache entries.
+storage, including the caches of sibling and nested scopes. Writable paths
+cannot contain parent traversal or symlinked components. Bounded scatter checks
+for links and special files in output and scratch trees before launching the
+cab, before harvest, and before publishing results or cache entries. Scratch
+files are omitted from gathered outputs.
 Wranglers can supply scalar outputs. Path outputs need a declaration that
 fixes their destination before execution. Bounded
 allocation scatter requires an atomic executable cab. In-place path mutations,
