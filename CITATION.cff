@@ -10,7 +10,7 @@ authors:
     given-names: "Sphesihle"
     email: "sphemakh@gmail.com"
     orcid: "https://orcid.org/0000-0001-9565-9622"
-version: "1.0.0b1"
+version: "1.0.0b2"
 license: Apache-2.0
 repository-code: "https://github.com/shinobi-dosho/sninja"
 url: "https://github.com/shinobi-dosho/sninja"

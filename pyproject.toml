@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sninja"
-version = "1.0.0b1"
+version = "1.0.0b2"
 description = "Stimela Ninja -- A robust, flexible and simple framework for reproducible radio astronomy pipelines"
 readme = "README.rst"
 license = "Apache-2.0"
