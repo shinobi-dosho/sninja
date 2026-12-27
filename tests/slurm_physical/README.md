@@ -525,18 +525,33 @@ export SHINOBI_BOUNDED_WSCLEAN_MS="$PWD/seed.ms"
 export SHINOBI_BOUNDED_WSCLEAN_IMAGE=/data/images/wsclean.sif
 export SHINOBI_BOUNDED_WSCLEAN_CAPACITY=3
 export SHINOBI_BOUNDED_WSCLEAN_PARTITION=dev
+/data/env/bin/python -m check_bounded_wsclean snapshot \
+  --ms "$SHINOBI_BOUNDED_WSCLEAN_MS" > ms-before.json
 /data/env/bin/sninja compile bounded_wsclean:recipe --workdir "$PWD" \
   --code-root /data/source/tests/slurm_physical
 /data/env/bin/sninja compile bounded_wsclean:recipe --submit --workdir "$PWD" \
   --code-root /data/source/tests/slurm_physical --worker-python /data/env/bin/python
 ```
 
-Record the discovery, validation, array, gather and finalizer jobs. Compare
-scientific MS file hashes before and after both a compiled and a local run,
-excluding transient `table.lock` files. Check that only the active slots contain
-FITS files and that the final manifest lists those slots in discovery order.
-Repeat `sninja run bounded_wsclean:recipe` with the same cache settings and
-confirm cache reuse. For the zero-active case, run with `--count 0` and check
-that the gather is empty and the existing slot files are preserved. Retain the
-scheduler accounting, manifests, terminal records and file hash comparison in
-the qualification directory.
+After Slurm finishes, set `FIRST` to the submission directory printed at
+launch and `COUNT` to the number of selected field IDs in the seed. Submit the
+same recipe again in the same workspace, preserving its cache settings. Set
+`REPLAY` to that submission directory after it finishes. Submit a third run
+with `--count 0` and set `ZERO` to its submission directory.
+
+```sh
+/data/env/bin/python -m check_bounded_wsclean check --submission "$FIRST" \
+  --ms "$SHINOBI_BOUNDED_WSCLEAN_MS" --baseline ms-before.json --count "$COUNT" > first.json
+/data/env/bin/python -m check_bounded_wsclean check --submission "$REPLAY" \
+  --ms "$SHINOBI_BOUNDED_WSCLEAN_MS" --baseline ms-before.json --count "$COUNT" \
+  --cached --previous first.json > replay.json
+/data/env/bin/python -m check_bounded_wsclean check --submission "$ZERO" \
+  --ms "$SHINOBI_BOUNDED_WSCLEAN_MS" --baseline ms-before.json --count 0 \
+  --previous first.json > zero.json
+```
+
+The checker queries Slurm and verifies the current attempt chain, ordered
+family outputs, FITS validity, cache reuse, and preservation of scientific MS
+files. `table.lock` files are excluded from the MS comparison. The zero-active
+check verifies an empty gather while preserving prior FITS files. Retain the
+submission directories, scheduler accounting and the JSON evidence files.

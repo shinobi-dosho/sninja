@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import stat
 from functools import lru_cache
 from pathlib import Path
 from string import Formatter
@@ -12,10 +13,11 @@ from pydantic import BaseModel, ValidationError, create_model
 
 from shinobi.dataset_access import DatasetFallback, DatasetMode, DatasetTable, dataset_workspace_accesses, resolve_scope_dataset_accesses, scope_has_dataset_contract
 from shinobi.fits_access import scope_tree_has_fits_contract
+from shinobi.graph import _wrangler_output_fields
 from shinobi.offload._codec import BundleError
 from shinobi.offload.bundle import ScopeSpec
 from shinobi.offload.slurm import _require_static_write_declarations
-from shinobi.ownership import _model_values, ownership_registry
+from shinobi.ownership import _model_values, output_generation_store, ownership_registry, ownership_workspace
 from shinobi.policies import build_argv
 from shinobi.products import family_plans
 from shinobi.steps.dispatch import _build_scatter_slices, _scatter_slot_values
@@ -23,6 +25,7 @@ from shinobi.storage import JsonFileStore
 from shinobi.steps.schema import (
     Cab,
     Mutability,
+    Recipe,
     _path_access_contributors,
     _resolved_product_patterns,
     mutated_path_fields,
@@ -71,6 +74,9 @@ def check_profile(ref, deferred):
     scope = ref.step
     if type(scope) is not Cab or ref.func is not None or scope_tree_has_fits_contract(scope):
         raise BundleError(f"{ref.name}: bounded allocation scatter requires an atomic cab with supported filesystem declarations")
+    runtime_outputs = path_fields(scope.outputs_model) & (_wrangler_output_fields(scope) | {"returncode", "stdout", "stderr"})
+    if runtime_outputs:
+        raise BundleError(f"{ref.name}: bounded scatter cannot take path outputs from wranglers or backend streams: {', '.join(sorted(runtime_outputs))}")
     destinations = write_path_fields(scope)
     mutated = mutated_path_fields(scope)
     if mutated - destinations or any(scope.mutability_of(name) is Mutability.MUTABLE for name in mutated):
@@ -121,7 +127,23 @@ def _prepared(scope, values, deferred):
         raise BundleError(f"{scope.name}: invalid scatter slice inputs: {exc}") from exc
 
 
-def footprint(scope, values, workspace, *, deferred=frozenset(), closure_cache=None):
+def declared_image_paths(scope, workspace):
+    """Collect local container image spellings from the whole declared graph."""
+    if scope.image:
+        path = workspace / Path(scope.image).expanduser()
+        if path.is_file() or Path(scope.image).is_absolute():
+            yield path
+    if isinstance(scope, Recipe):
+        for step in scope.steps:
+            yield from declared_image_paths(step.step, workspace)
+
+
+def overlaps_protected(path, protected):
+    """Check both the named object and its resolved target."""
+    return any(paths_overlap(path, item) or paths_overlap(path, item.resolve()) for item in protected)
+
+
+def footprint(scope, values, workspace, *, deferred=frozenset(), closure_cache=None, images=(), metadata_paths=()):
     """Resolve every declared read and write, preserving both access modes."""
     from shinobi.derived import derived_reads
 
@@ -138,17 +160,29 @@ def footprint(scope, values, workspace, *, deferred=frozenset(), closure_cache=N
     reads = resolve_scope_dataset_accesses(scope, prepared, workspace=workspace, unresolved_inputs=deferred, closure_cache=closure_cache)
     if scope_has_dataset_contract(scope) and (len(reads) != 1 or reads[0].writes or reads[0].fallback not in (None, DatasetFallback.UNKNOWN_COLUMNS)):
         raise BundleError(f"{scope.name}: bounded dataset scatter requires one concrete strict MSv2 closure")
-    accesses = {(path, write) for path, write, _, _ in _path_access_contributors(scope, prepared, workspace=workspace)}
+    declared = [(path, write) for path, write, _, _ in _path_access_contributors(scope, prepared, workspace=workspace, canonical=False)]
+    accesses = {(path.resolve(), write) for path, write in declared}
     accesses.update(dataset_workspace_accesses(reads))
+    accesses.update(image_accesses(images))
     protected = {path for path, write in accesses if not write}
     writes = {path for path, write in accesses if write}
     registry = ownership_registry()
-    metadata = (workspace / ".shinobi", registry, registry.with_name(registry.name + ".scatter-generations"))
+    generations = output_generation_store(registry)
+    authority = ownership_workspace(workspace, writes) if writes else workspace
+    metadata = (workspace / ".shinobi", authority / ".shinobi", registry, JsonFileStore(registry).lock_path, generations.path, generations.lock_path, *metadata_paths)
+    for path, write in declared:
+        if write and (".shinobi" in path.parts or overlaps_protected(path, metadata)):
+            raise BundleError(f"{scope.name}: scatter write {path} overlaps workflow metadata")
+        if write and overlaps_protected(path, images):
+            raise BundleError(f"{scope.name}: scatter write {path} overlaps a container image")
     for path in sorted(writes):
+        if overlaps_protected(path, images):
+            raise BundleError(f"{scope.name}: scatter write {path} overlaps a container image")
         if any(paths_overlap(path, item) for item in protected):
             raise BundleError(f"{scope.name}: scatter write {path} overlaps a read-only input or dataset closure")
-        if any(paths_overlap(path, item) for item in metadata):
+        if ".shinobi" in path.parts or overlaps_protected(path, metadata):
             raise BundleError(f"{scope.name}: scatter write {path} overlaps workflow metadata")
+        _reject_hardlink(scope.name, path)
         if path.is_dir() and not writes.intersection(path.parents):
             _check_write_tree(scope.name, path)
     for source, pattern in _resolved_product_patterns(scope, prepared, workspace=workspace, include_candidates=False):
@@ -158,6 +192,10 @@ def footprint(scope, values, workspace, *, deferred=frozenset(), closure_cache=N
     if not deferred:
         build_argv(scope, prepared)
     return tuple(sorted((str(path), write) for path, write in accesses))
+
+
+def image_accesses(images):
+    return tuple((path.resolve(), False) for path in images)
 
 
 def _check_write_tree(name, root):
@@ -171,6 +209,16 @@ def _check_write_tree(name, root):
             path = Path(parent) / item
             if path.is_symlink() and not path.resolve().is_relative_to(root):
                 raise BundleError(f"{name}: scatter write directory {root} contains an escaping symlink: {path}")
+            _reject_hardlink(name, path)
+
+
+def _reject_hardlink(name, path):
+    try:
+        entry = path.lstat()
+    except FileNotFoundError:
+        return
+    if stat.S_ISREG(entry.st_mode) and entry.st_nlink > 1:
+        raise BundleError(f"{name}: scatter write contains a hard-linked file: {path}")
 
 
 def capacity_slices(ref, known):
@@ -193,7 +241,7 @@ def capacity_slices(ref, known):
     return [{**shared, **{name: items[i] for name, items in (slots | zipped).items()}} for i in range(count)], not lengths
 
 
-def validate_batch(ref, values, units, workspace, *, dynamic):
+def validate_batch(ref, values, units, workspace, *, dynamic, images=()):
     """Validate all active inputs and compare each physical footprint."""
     slices = _build_scatter_slices(ref, values)
     if (not dynamic and len(slices) != len(units)) or len(slices) > len(units):
@@ -201,7 +249,7 @@ def validate_batch(ref, values, units, workspace, *, dynamic):
     closure_cache = {}
     for unit, one in zip(units, slices):
         scope = ref.step.model_copy(update={"name": unit.name})
-        accesses = footprint(scope, one, workspace, closure_cache=closure_cache)
+        accesses = footprint(scope, one, workspace, closure_cache=closure_cache, images=images)
         if accesses != unit.accesses:
             raise BundleError(f"{unit.name}: realized scatter footprint changed after planning")
     return slices
@@ -210,19 +258,22 @@ def validate_batch(ref, values, units, workspace, *, dynamic):
 class ScatterGuard:
     """Recheck one slot under its claim and fence reuse across write attempts."""
 
-    def __init__(self, accesses, fence):
+    def __init__(self, accesses, fence, images=()):
         self.accesses = accesses
         writes = {Path(path) for path, write in accesses if write}
         self.writes = tuple(sorted(path for path in writes if not writes.intersection(path.parents)))
         self.fence = fence
-        registry = ownership_registry()
-        self.generations = JsonFileStore(registry.with_name(registry.name + ".scatter-generations"))
+        self.images = images
+        self.generations = output_generation_store(ownership_registry())
 
     def verify(self, scope, inputs):
         self.fence()
-        accesses = footprint(scope, inputs, Path.cwd())
+        accesses = footprint(scope, inputs, Path.cwd(), images=self.images)
         if accesses != self.accesses:
             raise BundleError(f"{scope.name}: scatter footprint changed under its ownership claim")
+
+    def image_accesses(self):
+        return image_accesses(self.images)
 
     def _generation(self, data):
         overlaps = [(path, value) for path, value in sorted(data.items()) if any(paths_overlap(Path(path), write) for write in self.writes)]

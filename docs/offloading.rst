@@ -109,7 +109,10 @@ The planner resolves canonical access paths for each potential slot, including
 explicit destinations, implicit outputs, scratch, harvest, finite product
 families and the MS closure. Slots may share read-only paths. Scientific inputs
 that affect the footprint have to resolve before submission, and a write may
-not overlap another slot, a protected read, or workflow storage. Bounded
+not overlap another slot, a protected read, a container image, or workflow
+storage. Existing hard-linked files in writable destinations are refused.
+Wranglers can supply scalar outputs. Path outputs need a declaration that
+fixes their destination before execution. Bounded
 allocation scatter requires an atomic executable cab. In-place path mutations,
 wildcard directory components and discovery-based product families are outside
 this profile. The MS read must name one fixed concrete dataset. A runnable
@@ -131,7 +134,9 @@ before a backend launch. Ordinary skip-cache entries for the slot bind that
 generation separately from the scientific key. An interrupted, failed or
 uncached write therefore invalidates earlier reusable results for overlapping
 slots, including entries in another cache directory that shares the ownership
-registry. An inactive task does not remove earlier products. Local and Slurm
+registry. Ordinary owners fence previously tracked overlapping outputs when
+acquiring write authority, before they can run or recover writes. An inactive
+task does not remove earlier products. Local and Slurm
 execution use the same rules.
 
 Version-7 mixed attempt records preserve typed aggregate outputs, ordered child

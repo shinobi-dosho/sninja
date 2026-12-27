@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Literal
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -883,6 +884,29 @@ def ownership_registry() -> Path:
     return Path(os.environ.get("SHINOBI_OWNERSHIP_REGISTRY", "~/.shinobi/workspace-owners.json")).expanduser().resolve()
 
 
+def output_generation_store(registry: Path) -> JsonFileStore:
+    """Generation evidence shared by bounded cache entries and ordinary owners."""
+    return JsonFileStore(registry.with_name(registry.name + ".scatter-generations"))
+
+
+def _invalidate_owned_output_generations(owner: WorkspaceOwner) -> None:
+    """Fence tracked products before an ordinary owner may write or recover them."""
+    writes = tuple(Path(access.path) for access in owner.accesses if access.writes)
+    if not writes:
+        return
+    store = output_generation_store(Path(owner.registry))
+    if not (store.lock_path.exists() or store.path.exists()):
+        return
+
+    def matching(data):
+        return [path for path in data if any(paths_overlap(Path(path), write) for write in writes)]
+
+    if matching(store.read()):
+        # Update the existing markers only. Other owners may update disjoint
+        # markers concurrently, under the generation store's transaction lock.
+        store.update(lambda data: data.update(dict.fromkeys(matching(data), str(uuid4()))))
+
+
 def _require_registry(owner: WorkspaceOwner) -> None:
     registered = WorkspaceRegistryStore(Path(owner.registry)).owner(owner.workflow_id)
     if registered != owner:
@@ -943,6 +967,7 @@ def acquire_workspace(
     submission: Path | None = None,
     accesses: Iterable[tuple[Path, bool]] | None = None,
     registry: Path | None = None,
+    manages_output_generations: bool = False,
 ) -> WorkspaceLease:
     """Atomically claim a workspace and its canonical scientific paths.
 
@@ -995,6 +1020,8 @@ def acquire_workspace(
         persisted, root_added = store.acquire(owner)
         owner = persisted
         registry_added = registered.acquire(owner)
+        if not manages_output_generations:
+            _invalidate_owned_output_generations(owner)
     except BaseException as exc:
         cleanup_errors: list[str] = []
         if registry_added:

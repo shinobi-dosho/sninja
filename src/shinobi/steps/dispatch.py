@@ -1586,6 +1586,8 @@ def _dispatch(
                     lifecycle.amend(overwrites=overwrites)
             known_steps: dict[int | tuple[int, ...], dict[str, Any]] = {}
             accesses, leaf_inputs = scope_path_accesses(scope, validated_inputs, workspace=launch_workspace, known_steps=known_steps)
+            if _allocation_guard is not None:
+                accesses.extend(_allocation_guard.image_accesses())
             planned_leaf_inputs = _snapshot_product_leaf_inputs(scope, known_steps)
             planned_inputs = _snapshot_product_inputs(scope, validated_inputs, workspace=launch_workspace) if not isinstance(scope, Recipe) else None
             scatter_accesses = _snapshot_scatter_accesses(scope, known_steps)
@@ -1621,6 +1623,7 @@ def _dispatch(
                 run_id,
                 kind="local",
                 accesses=accesses,
+                manages_output_generations=_allocation_guard is not None,
             )
             lifecycle.transition(
                 DatasetLifecyclePhase.CLAIMED,
@@ -1908,6 +1911,8 @@ def _dispatch(
             launch_workspace = Path.cwd()
             known_steps: dict[int | tuple[int, ...], dict[str, Any]] = {}
             accesses, leaf_inputs = scope_path_accesses(scope, validated_inputs, workspace=launch_workspace, known_steps=known_steps)
+            if _allocation_guard is not None:
+                accesses.extend(_allocation_guard.image_accesses())
             planned_leaf_inputs = _snapshot_product_leaf_inputs(scope, known_steps)
             scatter_accesses = _snapshot_scatter_accesses(scope, known_steps)
             writes = [path for path, writes in accesses if writes]
@@ -1923,6 +1928,7 @@ def _dispatch(
                 run_id,
                 kind="local",
                 accesses=accesses,
+                manages_output_generations=_allocation_guard is not None,
             )
             try:
                 return _dispatch(

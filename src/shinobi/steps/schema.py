@@ -773,6 +773,7 @@ def _path_access_contributors(
     *,
     workspace: Path | None = None,
     unresolved_inputs: set[str] | frozenset[str] = frozenset(),
+    canonical: bool = True,
 ) -> Iterator[tuple[Path, bool, str, str | None]]:
     """Unaggregated access paths with their declaration and field identity.
 
@@ -783,7 +784,8 @@ def _path_access_contributors(
 
     def paths(value: Any) -> Iterator[Path]:
         for path in iter_product_paths(value):
-            yield (path if path.is_absolute() else root / path).resolve()
+            path = path if path.is_absolute() else root / path
+            yield path.resolve() if canonical else path
 
     mutated = mutated_path_fields(scope)
     destinations = write_path_fields(scope)
@@ -796,12 +798,13 @@ def _path_access_contributors(
             yield from ((canonical, True, f"output {name!r}", name) for canonical in paths(value))
     for name, plan in family_plans(scope, prepared, root, best_effort=True).items():
         for candidate in plan.candidates:
-            yield candidate.path.resolve(), True, f"output {name!r}", name
+            path = candidate.path.resolve() if canonical else plan.root_location / candidate.declaration_path(prepared)
+            yield path, True, f"output {name!r}", name
     # Claim exactly the reads planning resolves; a read needing an unresolved
     # input is resolved and checked at execution instead.
     known_reads = {name: value for name, value in prepared.items() if name not in unresolved_inputs} if unresolved_inputs else prepared
     for read in derived_reads(scope, known_reads, root, best_effort=True, defer_unresolved=True):
-        yield read.path, read.mutable, f"derived read {read.address.name!r}", read.address.field
+        yield read.path if canonical else read.lexical_path, read.mutable, f"derived read {read.address.name!r}", read.address.field
     # Exact family candidates above reserve their own paths. Discovery,
     # harvest and scratch still reserve their conservative directory prefixes.
     for source, pattern in _resolved_product_patterns(scope, prepared, workspace=workspace, include_candidates=False):
@@ -1228,7 +1231,7 @@ class ScatterSpec(BaseModel):
     values, and unused slots do not appear in the gathered result.
     """
 
-    fields: list[str] = Field(strict=True)
+    fields: list[str]
     max_count: int | None = Field(default=None, strict=True, ge=1, exclude_if=lambda value: value is None)
     slot_fields: list[str] = Field(default_factory=list, strict=True, exclude_if=lambda value: not value)
 

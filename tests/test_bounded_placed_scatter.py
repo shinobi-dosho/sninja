@@ -132,6 +132,7 @@ def _child(directory, operation, step, task=None, *, ok=True):
 
 def test_schema_and_static_count(bounded):
     assert ScatterSpec(fields=["value"]).model_dump(mode="json") == {"fields": ["value"]}
+    assert ScatterSpec.model_validate({"fields": ("value",)}).fields == ["value"]
     for count in (0, -1, "3", True, 3.0):
         with pytest.raises(ValueError):
             ScatterSpec(fields=["value"], max_count=count)
@@ -249,6 +250,92 @@ def test_invalid_batch_does_not_write_and_failed_uncached_run_invalidates_old_en
     rerun = recipe(values=["a"], _config=config)
     assert not next(iter(rerun.sub_results["write"].sub_results.values())).cached
     assert (work / "slot-0/out.txt").read_text() == "a"
+
+
+@pytest.mark.parametrize("mode", ["ordinary", "static-scatter"])
+def test_other_owners_invalidate_overlapping_bounded_cache(bounded, mode):
+    recipe, config, _, work = bounded
+    ref = recipe.steps[1]
+    output = work / "slot-0/out.txt"
+    recipe(values=["a"], _config=config)
+    if mode == "ordinary":
+        failed = ref.step(value="partial", prefix="slot-0/out", temp_dir=Path("slot-0/tmp"), cache=False, _config=config)
+        assert failed.returncode == 5
+    else:
+        other = Recipe(name="other", inputs_model=Inputs, outputs_model=Outputs)
+        other.add_step(
+            "write",
+            ref.step,
+            scatter=ScatterSpec(fields=["value", "prefix", "temp_dir"], max_count=3),
+            placement=SlurmPlacement(),
+            **{**ref.params, "value": ["partial", "a", "b"]},
+        )
+        other.set_output("path", other.outputs.write.path)
+        with pytest.raises(Exception, match="failed|returncode"):
+            other(values=[], _config=config, cache=False)
+    assert output.read_text() == "partial"
+    rerun = recipe(values=["a"], _config=config)
+    assert not next(iter(rerun.sub_results["write"].sub_results.values())).cached
+    assert output.read_text() == "a"
+
+
+@pytest.mark.parametrize("relative", ["slot-0/out.txt", "slot-0/tmp/member"])
+def test_declared_write_hardlinks_are_refused(bounded, relative):
+    _, _, _, work = bounded
+    file = work / relative
+    file.parent.mkdir(parents=True)
+    file.write_text("before")
+    (work / "other").hardlink_to(file)
+    with pytest.raises(BundleError, match="hard-linked file"):
+        _freeze(bounded, ["a"])
+    assert file.read_text() == "before"
+
+
+def test_worker_rechecks_hardlinks_after_batch_validation(bounded):
+    _, _, _, work = bounded
+    directory = prepare_mixed(_freeze(bounded, ["a"]), submission_root=work / "submitted")
+    _child(directory, "run", 0, 0)
+    _child(directory, "gather", 0)
+    _child(directory, "validate", 1)
+    output = work / "slot-0/out.txt"
+    output.parent.mkdir()
+    output.write_text("before")
+    (work / "other").hardlink_to(output)
+    assert "hard-linked file" in _child(directory, "run", 1, 0, ok=False).stderr
+    assert output.read_text() == "before"
+
+
+def test_container_image_target_is_protected_locally_and_when_compiled(bounded):
+    recipe, config, _, work = bounded
+    image = work / "slot-0/out.txt"
+    image.parent.mkdir()
+    image.write_text("fixture")
+    (work / "image-link.sif").symlink_to(image)
+    recipe.steps[1].step.image = str(work / "image-link.sif")
+    with pytest.raises(BundleError, match="container image"):
+        _freeze(bounded, ["a"])
+    with pytest.raises(BundleError, match="container image"):
+        recipe(values=["a"], _config=config)
+
+
+@pytest.mark.parametrize("filename", ["owners.json.lock", "owners.json.scatter-generations.lock", "external/.shinobi/workspace-owner.json.lock"])
+def test_ownership_metadata_is_protected(bounded, filename):
+    recipe, _, _, work = bounded
+    target = work.parent / filename
+    (work.parent / "external").mkdir()
+    ref = recipe.steps[1]
+    ref.step.field_meta["path"] = ParamMeta(implicit="{prefix}")
+    ref.params["prefix"][0] = str(target)
+    ref.params["temp_dir"][0] = target.parent / "tmp"
+    with pytest.raises(BundleError, match="workflow metadata"):
+        _freeze(bounded, ["a"])
+
+
+def test_path_wrangler_cannot_replace_a_declared_destination(bounded):
+    recipe, _, _, _ = bounded
+    recipe.steps[1].step.wranglers = {r"(?P<path>.+)": ["PARSE_OUTPUT:path:str"]}
+    with pytest.raises(BundleError, match="path outputs from wranglers"):
+        _freeze(bounded, ["a"])
 
 
 def test_aliasing_rejected_before_submission(bounded):
