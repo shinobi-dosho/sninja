@@ -1,0 +1,248 @@
+"""Static footprints and runtime batch validation for bounded allocations."""
+
+import hashlib
+import json
+import os
+from functools import lru_cache
+from pathlib import Path
+from string import Formatter
+from uuid import uuid4
+
+from pydantic import BaseModel, ValidationError, create_model
+
+from shinobi.dataset_access import DatasetFallback, DatasetMode, DatasetTable, dataset_workspace_accesses, resolve_scope_dataset_accesses, scope_has_dataset_contract
+from shinobi.fits_access import scope_tree_has_fits_contract
+from shinobi.offload._codec import BundleError
+from shinobi.offload.bundle import ScopeSpec
+from shinobi.offload.slurm import _require_static_write_declarations
+from shinobi.ownership import _model_values, ownership_registry
+from shinobi.policies import build_argv
+from shinobi.products import family_plans
+from shinobi.steps.dispatch import _build_scatter_slices, _scatter_slot_values
+from shinobi.storage import JsonFileStore
+from shinobi.steps.schema import (
+    Cab,
+    Mutability,
+    _path_access_contributors,
+    _resolved_product_patterns,
+    mutated_path_fields,
+    path_fields,
+    path_input_modes,
+    paths_overlap,
+    product_pattern_issue,
+    readonly_path_fields,
+    validate_declared_writes,
+    write_path_fields,
+)
+
+
+def _template_fields(template):
+    for _, field, spec, _ in Formatter().parse(template):
+        if field is not None:
+            yield field.split(".", 1)[0].split("[", 1)[0]
+            yield from _template_fields(spec)
+
+
+def _footprint_fields(scope):
+    outputs = path_fields(scope.outputs_model)
+    affected = path_fields(scope.inputs_model) | outputs | write_path_fields(scope) | mutated_path_fields(scope)
+    for template in (*scope.harvest, *scope.scratch):
+        affected.update(_template_fields(template))
+    families = [(name, read.family) for name, read in scope.derived_reads.items()]
+    for name, meta in scope.field_meta.items():
+        if name in outputs and isinstance(meta.implicit, str):
+            affected.update(_template_fields(meta.implicit))
+        if meta.family is not None:
+            families.append((name, meta.family))
+    for name, family in families:
+        affected.update(_template_fields(family.root))
+        for rule in family.rules:
+            if rule.captures:
+                raise BundleError(f"{scope.name}: bounded scatter requires finite product families ({name})")
+            affected.update(set(_template_fields(rule.path)) - rule.axes.keys())
+            affected.update(rule.when)
+            affected.update(rule.when_set)
+            for axis in rule.axes.values():
+                affected.update(item for item in (axis.count_input, axis.values_input) if item is not None)
+    return affected
+
+
+def check_profile(ref, deferred):
+    scope = ref.step
+    if type(scope) is not Cab or ref.func is not None or scope_tree_has_fits_contract(scope):
+        raise BundleError(f"{ref.name}: bounded allocation scatter requires an atomic cab with supported filesystem declarations")
+    destinations = write_path_fields(scope)
+    mutated = mutated_path_fields(scope)
+    if mutated - destinations or any(scope.mutability_of(name) is Mutability.MUTABLE for name in mutated):
+        raise BundleError(f"{ref.name}: bounded allocation scatter cannot mutate path inputs")
+    for name in (path_fields(scope.inputs_model) | destinations) & scope.field_meta.keys():
+        if scope.field_meta[name].implicit is not None:
+            raise BundleError(f"{ref.name}: implicit argv values are unsupported on bounded scatter path input {name!r}")
+    # Enforce the same closed model policy in ordinary and detached execution.
+    ScopeSpec.capture(scope)
+    unknown = deferred - scope.inputs_model.model_fields.keys()
+    affected = _footprint_fields(scope) & deferred
+    if unknown or affected:
+        raise BundleError(f"{ref.name}: unresolved scatter inputs affect filesystem access: {', '.join(sorted(unknown | affected))}")
+    if scope_has_dataset_contract(scope):
+        declarations = scope.dataset_accesses
+        if len(declarations) != 1:
+            raise BundleError(f"{ref.name}: bounded dataset scatter requires one explicit, fixed, strict MSv2 read")
+        read = declarations[0]
+        if (
+            read.mode is not DatasetMode.READ
+            or read.table is not DatasetTable.MAIN
+            or read.exclusive
+            or read.root_field is not None
+            or read.reservation is not None
+            or read.selection is not None
+            or read.columns is not None
+            or read.field in ref.scatter.bound_fields
+            or read.field not in readonly_path_fields(scope.inputs_model, scope.field_meta)
+        ):
+            raise BundleError(f"{ref.name}: bounded dataset scatter requires one explicit, fixed, strict MSv2 read")
+
+
+@lru_cache(maxsize=128)
+def _static_model(model, deferred):
+    """Use the cab's ordinary validation for the fields that can be known."""
+    return create_model(model.__name__, __config__=model.model_config, **{name: (field.annotation, field) for name, field in model.model_fields.items() if name not in deferred})
+
+
+def _prepared(scope, values, deferred):
+    if isinstance(values, BaseModel):
+        return _model_values(values)
+    if values.keys() - scope.inputs_model.model_fields.keys():
+        raise BundleError(f"{scope.name}: dynamic cab parameters are unsupported in bounded allocation scatter")
+    model = _static_model(scope.inputs_model, frozenset(deferred)) if deferred else scope.inputs_model
+    try:
+        return _model_values(model(**{name: value for name, value in values.items() if name not in deferred}))
+    except ValidationError as exc:
+        raise BundleError(f"{scope.name}: invalid scatter slice inputs: {exc}") from exc
+
+
+def footprint(scope, values, workspace, *, deferred=frozenset(), closure_cache=None):
+    """Resolve every declared read and write, preserving both access modes."""
+    from shinobi.derived import derived_reads
+
+    prepared = _prepared(scope, values, deferred)
+    destinations = write_path_fields(scope)
+    for name, writable in path_input_modes(scope, prepared).items():
+        if writable and name not in destinations:
+            raise BundleError(f"{scope.name}: bounded scatter read {name!r} must be marked writable=False")
+    _require_static_write_declarations(scope.name, scope, prepared, workspace=workspace)
+    family_plans(scope, prepared, workspace)
+    validate_declared_writes(scope, prepared, workspace, error_type=BundleError)
+    if any(read.mutable for read in derived_reads(scope, prepared, workspace)):
+        raise BundleError(f"{scope.name}: bounded scatter cannot overwrite a derived input")
+    reads = resolve_scope_dataset_accesses(scope, prepared, workspace=workspace, unresolved_inputs=deferred, closure_cache=closure_cache)
+    if scope_has_dataset_contract(scope) and (len(reads) != 1 or reads[0].writes or reads[0].fallback not in (None, DatasetFallback.UNKNOWN_COLUMNS)):
+        raise BundleError(f"{scope.name}: bounded dataset scatter requires one concrete strict MSv2 closure")
+    accesses = {(path, write) for path, write, _, _ in _path_access_contributors(scope, prepared, workspace=workspace)}
+    accesses.update(dataset_workspace_accesses(reads))
+    protected = {path for path, write in accesses if not write}
+    writes = {path for path, write in accesses if write}
+    registry = ownership_registry()
+    metadata = (workspace / ".shinobi", registry, registry.with_name(registry.name + ".scatter-generations"))
+    for path in sorted(writes):
+        if any(paths_overlap(path, item) for item in protected):
+            raise BundleError(f"{scope.name}: scatter write {path} overlaps a read-only input or dataset closure")
+        if any(paths_overlap(path, item) for item in metadata):
+            raise BundleError(f"{scope.name}: scatter write {path} overlaps workflow metadata")
+        if path.is_dir() and not writes.intersection(path.parents):
+            _check_write_tree(scope.name, path)
+    for source, pattern in _resolved_product_patterns(scope, prepared, workspace=workspace, include_candidates=False):
+        issue = product_pattern_issue(pattern, workspace=workspace, resources=protected, resource_label="read-only input or dataset closure")
+        if issue:
+            raise BundleError(f"{scope.name}: {source} {issue}")
+    if not deferred:
+        build_argv(scope, prepared)
+    return tuple(sorted((str(path), write) for path, write in accesses))
+
+
+def _check_write_tree(name, root):
+    """A reserved directory does not cover destinations reached via escaping links."""
+
+    def refuse_unreadable(error):
+        raise BundleError(f"{name}: cannot inspect scatter write directory {root}: {error}") from error
+
+    for parent, dirs, files in os.walk(root, onerror=refuse_unreadable):
+        for item in (*dirs, *files):
+            path = Path(parent) / item
+            if path.is_symlink() and not path.resolve().is_relative_to(root):
+                raise BundleError(f"{name}: scatter write directory {root} contains an escaping symlink: {path}")
+
+
+def capacity_slices(ref, known):
+    """Build all potential footprints without inventing scientific inputs."""
+    slots = _scatter_slot_values(ref, known)
+    missing = set(ref.scatter.fields) - (known.keys() | ref.wiring.keys())
+    if missing:
+        raise BundleError(f"{ref.name}: no value supplied for scatter fields {', '.join(sorted(missing))}")
+    zipped = {name: known[name] for name in ref.scatter.fields if name in known}
+    if any(not isinstance(items, list) for items in zipped.values()):
+        raise BundleError(f"{ref.name}: every known scatter field must be a list")
+    lengths = {len(items) for items in zipped.values()}
+    lengths.update(len(ref.wiring[name]) for name in ref.scatter.fields if isinstance(ref.wiring.get(name), list))
+    if len(lengths) > 1:
+        raise BundleError(f"{ref.name}: known scatter fields have different lengths")
+    count = next(iter(lengths), ref.scatter.max_count)
+    if count > ref.scatter.max_count:
+        raise BundleError(f"{ref.name}: known scatter length {count} exceeds max_count {ref.scatter.max_count}")
+    shared = {name: value for name, value in known.items() if name not in ref.scatter.bound_fields}
+    return [{**shared, **{name: items[i] for name, items in (slots | zipped).items()}} for i in range(count)], not lengths
+
+
+def validate_batch(ref, values, units, workspace, *, dynamic):
+    """Validate all active inputs and compare each physical footprint."""
+    slices = _build_scatter_slices(ref, values)
+    if (not dynamic and len(slices) != len(units)) or len(slices) > len(units):
+        raise BundleError(f"{ref.name}: realized scatter count disagrees with the frozen allocation")
+    closure_cache = {}
+    for unit, one in zip(units, slices):
+        scope = ref.step.model_copy(update={"name": unit.name})
+        accesses = footprint(scope, one, workspace, closure_cache=closure_cache)
+        if accesses != unit.accesses:
+            raise BundleError(f"{unit.name}: realized scatter footprint changed after planning")
+    return slices
+
+
+class ScatterGuard:
+    """Recheck one slot under its claim and fence reuse across write attempts."""
+
+    def __init__(self, accesses, fence):
+        self.accesses = accesses
+        writes = {Path(path) for path, write in accesses if write}
+        self.writes = tuple(sorted(path for path in writes if not writes.intersection(path.parents)))
+        self.fence = fence
+        registry = ownership_registry()
+        self.generations = JsonFileStore(registry.with_name(registry.name + ".scatter-generations"))
+
+    def verify(self, scope, inputs):
+        self.fence()
+        accesses = footprint(scope, inputs, Path.cwd())
+        if accesses != self.accesses:
+            raise BundleError(f"{scope.name}: scatter footprint changed under its ownership claim")
+
+    def _generation(self, data):
+        overlaps = [(path, value) for path, value in sorted(data.items()) if any(paths_overlap(Path(path), write) for write in self.writes)]
+        return hashlib.sha256(json.dumps(overlaps, separators=(",", ":")).encode()).hexdigest()
+
+    def current_generation(self):
+        return self._generation(self.generations.read()) if self.writes else None
+
+    def begin_write(self):
+        self.fence()
+        if not self.writes:
+            return None
+        generation = str(uuid4())
+
+        def replace(data):
+            # An ancestor's new marker also invalidates each descendant.
+            for path in list(data):
+                if any(Path(path).is_relative_to(write) for write in self.writes):
+                    del data[path]
+            data.update({str(path): generation for path in self.writes})
+            return self._generation(data)
+
+        return self.generations.update(replace)

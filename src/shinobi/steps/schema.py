@@ -1221,14 +1221,30 @@ class ScatterSpec(BaseModel):
     downstream step sees the scattered step's outputs gathered into lists
     (one element per slice), so it can scatter over them in turn or consume
     the whole list as a gathered result.
+
+    `max_count` bounds the realized length. `slot_fields` bind additional
+    input lists supplied by the recipe before execution. Each slot list has
+    exactly `max_count` items. Slice `i` receives its corresponding slot
+    values, and unused slots do not appear in the gathered result.
     """
 
-    fields: list[str]
+    fields: list[str] = Field(strict=True)
+    max_count: int | None = Field(default=None, strict=True, ge=1, exclude_if=lambda value: value is None)
+    slot_fields: list[str] = Field(default_factory=list, strict=True, exclude_if=lambda value: not value)
+
+    @property
+    def bound_fields(self) -> list[str]:
+        """All cab inputs that are bound positionally per slice."""
+        return [*self.fields, *self.slot_fields]
 
     @model_validator(mode="after")
     def _non_empty(self) -> "ScatterSpec":
         if not self.fields:
             raise ValueError("ScatterSpec must declare at least one field to fan out over")
+        if self.max_count is not None and len(set(self.bound_fields)) != len(self.bound_fields):
+            raise ValueError("ScatterSpec fields and slot_fields must be unique and disjoint")
+        if self.slot_fields and self.max_count is None:
+            raise ValueError("ScatterSpec slot_fields require max_count")
         return self
 
 

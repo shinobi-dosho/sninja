@@ -1407,6 +1407,9 @@ def compile_recipe(
                     click.echo(f"mixed plan: {len(plan.units)} local drivers; bundle {bundle.digest}")
                     for unit in plan.units:
                         click.echo(f"  {unit.name}")
+                    for index in plan.validated_scatter:
+                        mode = "capacity" if index in plan.dynamic_scatter else "exact"
+                        click.echo(f"  validate {bundle.steps[index].name} before dispatch ({mode}: {len(plan.step_units(index))} slots)")
                     return
                 directory = prepare_mixed(bundle, submission_root=submission_root or Path(bundle.workspace) / ".shinobi/submissions", worker_python=worker_python)
                 handle = submit_mixed(directory)

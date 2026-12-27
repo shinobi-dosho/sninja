@@ -509,3 +509,34 @@ The published submission contains per-invocation logs, terminal records and
 finalizer never exposes an older success. Inspect the accepted `jobs/step-0.json` to identify the Slurm
 array for a controlled requeue test. Change placement partition/resources only
 in a reviewed fixture copy for sites without the example `dev` partition.
+
+### Bounded WSClean scatter
+
+`bounded_wsclean.py:recipe` discovers field IDs from one fixed MSv2 and runs
+`wsclean-readonly` in an Apptainer image. It uses the Dosho catalogue, the FITS
+extra, python-casacore and NumPy in the shared worker environment. Use a fresh
+shared workspace with a disposable copy of a small, imageable MS inside it and
+a WSClean SIF visible at the same absolute path on every node. From that
+workspace, with the qualified shared ownership registry configured:
+
+```sh
+export PYTHONPATH=/data/source/tests/slurm_physical:/data/source/src
+export SHINOBI_BOUNDED_WSCLEAN_MS="$PWD/seed.ms"
+export SHINOBI_BOUNDED_WSCLEAN_IMAGE=/data/images/wsclean.sif
+export SHINOBI_BOUNDED_WSCLEAN_CAPACITY=3
+export SHINOBI_BOUNDED_WSCLEAN_PARTITION=dev
+/data/env/bin/sninja compile bounded_wsclean:recipe --workdir "$PWD" \
+  --code-root /data/source/tests/slurm_physical
+/data/env/bin/sninja compile bounded_wsclean:recipe --submit --workdir "$PWD" \
+  --code-root /data/source/tests/slurm_physical --worker-python /data/env/bin/python
+```
+
+Record the discovery, validation, array, gather and finalizer jobs. Compare
+scientific MS file hashes before and after both a compiled and a local run,
+excluding transient `table.lock` files. Check that only the active slots contain
+FITS files and that the final manifest lists those slots in discovery order.
+Repeat `sninja run bounded_wsclean:recipe` with the same cache settings and
+confirm cache reuse. For the zero-active case, run with `--count 0` and check
+that the gather is empty and the existing slot files are preserved. Retain the
+scheduler accounting, manifests, terminal records and file hash comparison in
+the qualification directory.

@@ -1,0 +1,292 @@
+"""Bounded placement validates the whole active batch before science."""
+
+import importlib
+import json
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+from typing import Literal
+
+from pydantic import BaseModel
+import pytest
+
+from shinobi import Cab, ProductFamily, Recipe, ScatterSpec, SlurmPlacement
+from shinobi.config import AppConfig
+from shinobi.offload._codec import BundleError
+from shinobi.offload._mixed_scatter import validate_batch
+from shinobi.offload.mixed import _latest, _load, _read_result, current_manifest, plan_mixed, prepare_mixed, freeze_mixed, submit_mixed
+from shinobi.steps.schema import ParamMeta
+from shinobi.products import FamilySpec
+from tests.test_offload_mixed import invoke
+
+
+_SOURCE = """from pydantic import BaseModel
+from shinobi import pystep
+
+class Values(BaseModel):
+    values: list[str]
+
+@pystep()
+def discover(items: list[str]) -> Values:
+    return Values(values=items.copy())
+"""
+
+_TOOL = """import argparse
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--value')
+parser.add_argument('--prefix')
+parser.add_argument('--temp_dir')
+args = parser.parse_args()
+Path(args.prefix + '.txt').write_text(args.value)
+if args.value == 'partial':
+    raise SystemExit(5)
+"""
+
+
+class Inputs(BaseModel):
+    values: list[str]
+
+
+class CabInputs(BaseModel):
+    value: Literal["a", "b", "partial"]
+    prefix: str
+    temp_dir: Path
+    label: str | None = None
+    channel_count: int = 1
+
+
+class CabOutputs(BaseModel):
+    path: Path
+
+
+class WithFamily(CabOutputs):
+    members: ProductFamily[Path]
+
+
+class Outputs(BaseModel):
+    path: list[Path]
+
+
+@pytest.fixture
+def bounded(tmp_path, monkeypatch, child_home):
+    source = tmp_path / "source"
+    source.mkdir()
+    work = tmp_path / "work"
+    work.mkdir()
+    (source / "bounded_fixture.py").write_text(_SOURCE)
+    tool = source / "tool.py"
+    tool.write_text(_TOOL)
+    monkeypatch.syspath_prepend(str(source))
+    monkeypatch.chdir(work)
+    monkeypatch.setenv("SHINOBI_OWNERSHIP_REGISTRY", str(tmp_path / "owners.json"))
+    sys.modules.pop("bounded_fixture", None)
+    discover = importlib.import_module("bounded_fixture").discover
+    cab = Cab(
+        name="writer",
+        command=shlex.join([sys.executable, str(tool)]),
+        backend="native",
+        inputs_model=CabInputs,
+        outputs_model=CabOutputs,
+        scratch=["{temp_dir}/*"],
+        field_meta={
+            "path": ParamMeta(implicit="{prefix}.txt"),
+            "prefix": ParamMeta(write_path=True),
+            "temp_dir": ParamMeta(write_path=True),
+            "label": ParamMeta(pass_to_command=False),
+            "channel_count": ParamMeta(pass_to_command=False),
+        },
+    )
+    recipe = Recipe(name="bounded", inputs_model=Inputs, outputs_model=Outputs, cache=True, max_workers=2)
+    recipe.add_step("discover", discover, items=recipe.inputs.values)
+    recipe.add_step(
+        "write",
+        cab,
+        value=recipe.outputs.discover.values,
+        prefix=[f"slot-{i}/out" for i in range(3)],
+        temp_dir=[Path(f"slot-{i}/tmp") for i in range(3)],
+        scatter=ScatterSpec(fields=["value"], slot_fields=["prefix", "temp_dir"], max_count=3),
+        placement=SlurmPlacement(max_parallel=2),
+    )
+    recipe.set_output("path", recipe.outputs.write.path)
+    config = AppConfig(backend={"default": "native"}, cache={"enabled": True}, sandbox={"enabled": False})
+    yield recipe, config, source, work
+    sys.modules.pop("bounded_fixture", None)
+
+
+def _freeze(bounded, values):
+    recipe, config, source, work = bounded
+    return freeze_mixed(recipe, {"values": values}, config=config, workspace=work, code_roots=(source,))
+
+
+def _child(directory, operation, step, task=None, *, ok=True):
+    args = ["--step", str(step)]
+    if task is not None:
+        args.extend(("--task", str(task)))
+    process = invoke(directory, operation, *args)
+    assert (process.returncode == 0) == ok, process.stderr
+    return process
+
+
+def test_schema_and_static_count(bounded):
+    assert ScatterSpec(fields=["value"]).model_dump(mode="json") == {"fields": ["value"]}
+    for count in (0, -1, "3", True, 3.0):
+        with pytest.raises(ValueError):
+            ScatterSpec(fields=["value"], max_count=count)
+    recipe, _, _, _ = bounded
+    ref = recipe.steps[1]
+    ref.wiring.clear()
+    ref.params["value"] = ["a"]
+    plan = plan_mixed(_freeze(bounded, []))
+    assert plan.validated_scatter == (1,)
+    assert not plan.dynamic_scatter
+    assert len(plan.step_units(1)) == 1
+    ref.params["temp_dir"].pop()
+    with pytest.raises(ValueError, match="exactly 3"):
+        _freeze(bounded, [])
+
+
+@pytest.mark.parametrize("values", [[], ["a", "b"]])
+def test_detached_activity_and_gather(bounded, values):
+    recipe, config, _, work = bounded
+    bundle = _freeze(bounded, values)
+    plan = plan_mixed(bundle)
+    assert plan.dynamic_scatter == (1,)
+    assert len(plan.step_units(1)) == 3
+    directory = prepare_mixed(bundle, submission_root=work / "submitted")
+    _child(directory, "run", 0, 0)
+    _child(directory, "gather", 0)
+    _child(directory, "validate", 1)
+    for task in reversed(range(3)):
+        _child(directory, "run", 1, task)
+        attempt = _latest(directory, f"unit-1-{task}").attempt_id
+        terminal = json.loads((directory / "results" / str(attempt) / "final.json").read_text())
+        assert terminal.get("scatter_inactive", False) == (task >= len(values))
+        assert (work / f"slot-{task}/out.txt").exists() == (task < len(values))
+    _child(directory, "gather", 1)
+    _child(directory, "finalize", 1)
+    frozen, execution = _load(directory)
+    result = _read_result(directory, frozen, execution, "finalize")
+    assert result.outputs.path == [Path(f"slot-{i}/out.txt") for i in range(len(values))]
+    assert result.sub_results["write"].inputs.prefix == [f"slot-{i}/out" for i in range(len(values))]
+    local = recipe(values=values, _config=config)
+    assert local.outputs.path == result.outputs.path
+    assert all(item.cached for item in (local.sub_results["write"].sub_results or {}).values())
+
+
+@pytest.mark.parametrize("count", [0, 1])
+def test_known_zip_companion_gives_an_exact_array(bounded, monkeypatch, count):
+    recipe, _, _, work = bounded
+    ref = recipe.steps[1]
+    ref.scatter = ScatterSpec(fields=["value", "label"], slot_fields=ref.scatter.slot_fields, max_count=3)
+    ref.params["label"] = ["known"] * count
+    bundle = _freeze(bounded, ["a"] * count)
+    plan = plan_mixed(bundle)
+    assert not plan.dynamic_scatter
+    assert len(plan.step_units(1)) == count
+    directory = prepare_mixed(bundle, submission_root=work / "submitted")
+    calls = {}
+
+    def sbatch(argv, **kwargs):
+        calls[Path(argv[-1]).stem] = (str(100 + len(calls)), argv)
+        return subprocess.CompletedProcess(argv, 0, str(99 + len(calls)), "")
+
+    monkeypatch.setattr("shinobi.offload.mixed.subprocess.run", sbatch)
+    submit_mixed(directory)
+    assert f"--dependency=afterok:{calls['gather-0'][0]}" in calls["validate-1"][1]
+    if count:
+        assert "--array=0-0%2" in (directory / "step-1.sbatch").read_text()
+        assert f"--dependency=afterok:{calls['validate-1'][0]}" in calls["step-1"][1]
+    else:
+        assert "step-1" not in calls
+        assert f"--dependency=afterok:{calls['validate-1'][0]}" in calls["gather-1"][1]
+
+
+def test_entire_batch_must_validate_and_failure_has_a_manifest(bounded):
+    _, _, _, work = bounded
+    directory = prepare_mixed(_freeze(bounded, ["a", "invalid"]), submission_root=work / "submitted")
+    _child(directory, "run", 0, 0)
+    _child(directory, "gather", 0)
+    assert "invalid scatter slice inputs" in _child(directory, "validate", 1, ok=False).stderr
+    _child(directory, "run", 1, 0, ok=False)
+    _child(directory, "gather", 1, ok=False)
+    _child(directory, "finalize", 1, ok=False)
+    assert current_manifest(directory).exists()
+    assert not list(work.glob("slot-*"))
+
+
+def test_requeued_validation_invalidates_existing_array_and_gather(bounded, monkeypatch):
+    _, _, _, work = bounded
+    directory = prepare_mixed(_freeze(bounded, ["a"]), submission_root=work / "submitted")
+    _child(directory, "run", 0, 0)
+    _child(directory, "gather", 0)
+    _child(directory, "validate", 1)
+    for task in range(3):
+        _child(directory, "run", 1, task)
+    _child(directory, "gather", 1)
+    _child(directory, "finalize", 1)
+    assert current_manifest(directory).exists()
+    monkeypatch.setenv("SLURM_RESTART_COUNT", "1")
+    _child(directory, "validate", 1)
+    with pytest.raises(BundleError, match="superseded predecessor"):
+        current_manifest(directory)
+    assert "superseded predecessor" in _child(directory, "gather", 1, ok=False).stderr
+
+
+def test_invalid_batch_does_not_write_and_failed_uncached_run_invalidates_old_entry(bounded):
+    recipe, config, _, work = bounded
+    with pytest.raises(ValueError, match="exceeds max_count"):
+        recipe(values=["a"] * 4, _config=config)
+    assert not list(work.glob("slot-*"))
+    assert recipe(values=["a"], _config=config).outputs.path == [Path("slot-0/out.txt")]
+    with pytest.raises(Exception, match="failed|returncode"):
+        recipe(values=["partial"], _config=config, cache=False, cache_dir=str(work / "alternate-cache"))
+    assert (work / "slot-0/out.txt").read_text() == "partial"
+    assert recipe(values=[], _config=config).outputs.path == []
+    assert (work / "slot-0/out.txt").read_text() == "partial"
+    rerun = recipe(values=["a"], _config=config)
+    assert not next(iter(rerun.sub_results["write"].sub_results.values())).cached
+    assert (work / "slot-0/out.txt").read_text() == "a"
+
+
+def test_aliasing_rejected_before_submission(bounded):
+    recipe, _, _, work = bounded
+    ref = recipe.steps[1]
+    (work / "slot-0").mkdir()
+    (work / "slot-1").symlink_to(work / "slot-0", target_is_directory=True)
+    ref.params["prefix"][1] = "slot-1/alias"
+    with pytest.raises(BundleError, match="overlap"):
+        _freeze(bounded, ["a", "b"])
+
+
+def test_escaping_scratch_symlink_and_runtime_write_dependency_refused(bounded):
+    recipe, _, _, work = bounded
+    temp = work / "slot-0/tmp"
+    temp.mkdir(parents=True)
+    (temp / "alias").symlink_to(work / "slot-1", target_is_directory=True)
+    with pytest.raises(BundleError, match="escaping symlink"):
+        _freeze(bounded, ["a", "b"])
+    (temp / "alias").unlink()
+    recipe.steps[1].step.scratch = ["{temp_dir}/{value}/*"]
+    with pytest.raises(BundleError, match="affect filesystem access: value"):
+        _freeze(bounded, ["a", "b"])
+
+
+def test_finite_family_candidates_are_checked_even_with_an_unchanged_harvest_directory(bounded):
+    recipe, _, _, work = bounded
+    ref = recipe.steps[1]
+    family = FamilySpec.model_validate(
+        {
+            "coordinates": {"channel": "int"},
+            "rules": [{"path": "{prefix}{channel}.data", "axes": {"channel": {"count_input": "channel_count", "suffix": "-{index}"}}}],
+        }
+    )
+    ref.step = ref.step.model_copy(update={"outputs_model": WithFamily, "harvest": ["{prefix}-*.data"], "field_meta": {**ref.step.field_meta, "members": ParamMeta(family=family)}})
+    plan = plan_mixed(_freeze(bounded, ["a"]))
+    slots = plan.step_units(1)
+    assert (str(work / "slot-0"), True) in slots[0].accesses
+    assert (str(work / "slot-0/out-0.data"), True) in slots[0].accesses
+    with pytest.raises(BundleError, match="realized scatter footprint changed"):
+        validate_batch(ref, {**ref.params, "value": ["a"], "channel_count": 2}, slots, work, dynamic=True)

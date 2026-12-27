@@ -126,6 +126,11 @@ class MixedPlan(WireModel):
     bundle_digest: str
     units: tuple[Unit, ...]
     dependencies: tuple[tuple[int, ...], ...]
+    validated_scatter: tuple[int, ...] = Field(default=(), exclude_if=lambda value: not value)
+    dynamic_scatter: tuple[int, ...] = Field(default=(), exclude_if=lambda value: not value)
+
+    def step_units(self, index):
+        return [unit for unit in self.units if unit.step_index == index]
 
 
 def plan_mixed(bundle):
@@ -138,21 +143,27 @@ def plan_mixed(bundle):
         bundle.digest,
         config=AppConfig.model_validate({k: unpack(v) for k, v in bundle.config.items()}),
         cache_dir=bundle.cache_dir_override,
+        callable_steps=frozenset(step.name for step in bundle.steps if step.code is not None),
     )
 
 
-def plan_declared(recipe, values, workspace, digest="local", *, config=None, cache_dir=None):
+def plan_declared(recipe, values, workspace, digest="local", *, config=None, cache_dir=None, callable_steps=frozenset(), backend=None):
     from shinobi.ownership import scope_path_accesses, _resolved_leaf_inputs
+    from shinobi.offload._mixed_scatter import capacity_slices, check_profile, footprint
     from shinobi.offload.slurm import _require_static_write_declarations
-    from shinobi.steps.schema import static_wiring_values, gathered_output_values, planned_output_values
+    from shinobi.steps.schema import static_wiring_values, gathered_output_values, paths_overlap, planned_output_values
 
     refuse_msv4_execution(recipe, error=BundleError)
     _reject_mixed_loops(recipe)
     config = config or AppConfig()
+    workspace = Path(workspace).resolve()
     graph = build_graph(recipe)
     outputs = {}
     units = []
-    by_step = {}
+    validated_scatter = []
+    dynamic_scatter = []
+    closure_cache = {}
+    opaque = {ref.name for ref in recipe.steps if not isinstance(ref.step, Cab) or ref.step.wranglers or ref.func is not None} | callable_steps
     for index in graph.topological_indices():
         ref = recipe.steps[index]
         if isinstance(ref.step, Recipe) and has_placement(ref.step):
@@ -175,14 +186,47 @@ def plan_declared(recipe, values, workspace, digest="local", *, config=None, cac
         if ref.placement and any(key in ref.placement.sbatch_opts for key in ("array", "dependency", "chdir", "output", "error", "job-name", "wrap")):
             raise BundleError("allocation placement cannot override generated array, dependency, workspace or log paths")
         known, deferred = static_wiring_values(ref, values, outputs)
+        if ref.scatter is not None and ref.scatter.max_count is not None and ref.placement is not None:
+            for field in ref.scatter.fields:
+                # An opaque producer can return a different list than the
+                # statically predicted value of an identically named input.
+                source = ref.wiring.get(field)
+                if isinstance(source, OutputRef) and source.step in opaque:
+                    known.pop(field, None)
+                    deferred.add(field)
+        dynamic = ref.scatter is not None and bool(set(ref.scatter.fields) & deferred)
+        bounded = ref.scatter is not None and (bool(ref.scatter.slot_fields) or dynamic and ref.scatter.max_count is not None and ref.placement is not None)
+        if bounded:
+            if ref.name in callable_steps:
+                raise BundleError(f"{ref.name}: bounded allocation scatter cannot wrap a Python callable")
+            if (ref.step.backend or backend or recipe.backend or config.backend.default) not in ("native", "apptainer"):
+                raise BundleError(f"{ref.name}: bounded allocation scatter requires native or Apptainer execution")
+            runtime_wired = {
+                field for field, binding in ref.wiring.items() if any(isinstance(source, OutputRef) for source in (binding if isinstance(binding, list) else [binding]))
+            }
+            check_profile(ref, deferred | runtime_wired)
+            validated_scatter.append(index)
         if ref.scatter:
-            if set(ref.scatter.fields) & deferred:
+            if dynamic and not bounded:
                 raise BundleError(f"{ref.name}: dynamic scatter cardinality is unsupported")
-            slices = _build_scatter_slices(ref, known)
+            if dynamic:
+                slices, unresolved_count = capacity_slices(ref, known)
+                if unresolved_count:
+                    dynamic_scatter.append(index)
+            else:
+                slices = _build_scatter_slices(ref, known)
         else:
             slices = [known]
-        by_step[index] = []
         for number, one in enumerate(slices):
+            name = f"{recipe.name}.{ref.name}" + (f"[{number}]" if ref.scatter else "")
+            unit_scope = ref.step.model_copy(update={"name": name})
+            if bounded:
+                accesses = footprint(unit_scope, one, workspace, deferred=deferred, closure_cache=closure_cache)
+                cache_root = (workspace / (cache_dir or ref.step.cache_dir or recipe.cache_dir or config.cache.dir)).resolve()
+                if any(write and paths_overlap(Path(path), cache_root) for path, write in accesses):
+                    raise BundleError(f"{name}: scatter write overlaps cache directory {cache_root}")
+                units.append(Unit(step_index=index, slice_index=number, name=name, known=pack(one), accesses=accesses))
+                continue
             for leaf, leaf_inputs, unresolved in _resolved_leaf_inputs(ref.step, one, step_inputs={}, workspace=workspace, unresolved_inputs=deferred):
                 try:
                     leaf.inputs_model(**leaf_inputs)
@@ -192,19 +236,16 @@ def plan_declared(recipe, values, workspace, digest="local", *, config=None, cac
                 _require_static_write_declarations(ref.name, leaf, leaf_inputs, workspace=workspace)
             # Every inner scatter is also bounded, including empty scatters.
             _validate_static_scatter(ref.step, one)
-            name = f"{recipe.name}.{ref.name}" + (f"[{number}]" if ref.scatter else "")
             from shinobi._required_cache import RequiredCacheAuthority
 
-            unit_scope = ref.step.model_copy(update={"name": name})
             authority = RequiredCacheAuthority(unit_scope, {}, cache_dir or ref.step.cache_dir or recipe.cache_dir or config.cache.dir, workspace, resume_creates=True)
             with authority.activate():
                 accesses, _ = scope_path_accesses(unit_scope, one, workspace=workspace)
-            by_step[index].append(len(units))
             units.append(
                 Unit(step_index=index, slice_index=number if ref.scatter else None, name=name, known=pack(one), accesses=tuple((str(path), write) for path, write in accesses))
             )
         if ref.scatter:
-            outputs[ref.name] = gathered_output_values(ref.step, slices, unresolved_inputs=deferred, workspace=workspace)
+            outputs[ref.name] = {} if dynamic else gathered_output_values(ref.step, slices, unresolved_inputs=deferred, workspace=workspace)
         else:
             outputs[ref.name] = planned_output_values(ref.step, known, workspace=workspace, unresolved_inputs=deferred)
     ancestors = {}
@@ -229,7 +270,13 @@ def plan_declared(recipe, values, workspace, digest="local", *, config=None, cac
                 continue
             raise BundleError(f"independent allocations {first.name!r} and {second.name!r} overlap writable paths: {Path(*prior)}, {Path(*parts)}")
         active.append((parts, index, writes))
-    return MixedPlan(bundle_digest=digest, units=tuple(units), dependencies=tuple(tuple(sorted(x)) for x in graph.deps))
+    return MixedPlan(
+        bundle_digest=digest,
+        units=tuple(units),
+        dependencies=tuple(tuple(sorted(x)) for x in graph.deps),
+        validated_scatter=tuple(validated_scatter),
+        dynamic_scatter=tuple(dynamic_scatter),
+    )
 
 
 def _validate_static_scatter(scope, inputs):
@@ -247,6 +294,8 @@ def _validate_static_scatter(scope, inputs):
         ref = scope.steps[index]
         known, deferred = static_wiring_values(ref, values, outputs)
         if ref.scatter:
+            if ref.scatter.slot_fields:
+                raise BundleError(f"{ref.name}: nested scatter slot fields are unsupported")
             if set(ref.scatter.fields) & deferred:
                 raise BundleError(f"{ref.name}: dynamic local scatter cardinality is unsupported")
             slices = _build_scatter_slices(ref, known)
@@ -279,6 +328,17 @@ class Invocation(WireModel):
     logical_name: str | None = None
 
 
+class ScatterBatch(WireModel):
+    """Realized inputs bound to one validation attempt and its dependencies."""
+
+    count: int = Field(ge=0, strict=True)
+    values: JsonValue
+
+
+class _SchedulerObservation(WireModel):
+    """Validation and inactive terminals have no scientific inputs or outputs."""
+
+
 class MixedHandle(WireModel):
     engine: str = "slurm"
     mixed: bool = True
@@ -294,11 +354,17 @@ def prepare_mixed(bundle, *, submission_root, worker_python=None):
     from shinobi.offload.branch import _local_images, _file_digest
     from shinobi.offload.slurm import _stage_worker
     from shinobi.ownership import ownership_registry
+    from shinobi.steps.schema import paths_overlap
 
     plan = plan_mixed(bundle)
     config = AppConfig.model_validate({k: unpack(v) for k, v in bundle.config.items()})
     images = _local_images(bundle.declaration(), config.backend.default)
-    directory = bundle.stage(Path(submission_root))
+    submission_root = Path(submission_root).resolve()
+    protected = [submission_root, *map(Path, images)]
+    for unit in plan.units:
+        if unit.step_index in plan.validated_scatter and any(write and any(paths_overlap(Path(path), item) for item in protected) for path, write in unit.accesses):
+            raise BundleError(f"{unit.name}: scatter write overlaps submission storage or a container image")
+    directory = bundle.stage(submission_root)
     worker = _stage_worker(directory, Path(worker_python or sys.executable).absolute())
     submission = Submission.model_validate_json((directory / "submission.json").read_text())
     execution = MixedExecution(
@@ -375,10 +441,12 @@ def submit_mixed(directory):
             options = dict(placement.sbatch_opts)
             if any(key in options for key in ("array", "dependency", "chdir", "output", "error")):
                 raise BundleError("allocation placement cannot override generated array, dependency, workspace or log paths")
-            indices = [i for i, unit in enumerate(execution.plan.units) if unit.step_index == index]
+            units = execution.plan.step_units(index)
             parents = [completed[p] for p in execution.plan.dependencies[index]]
-            if indices:
-                options["array"] = f"0-{len(indices) - 1}%{placement.max_parallel}"
+            if index in execution.plan.validated_scatter:
+                parents = [submit(f"validate-{index}", ["validate", "--step", str(index)], {}, parents)]
+            if units:
+                options["array"] = f"0-{len(units) - 1}%{placement.max_parallel}"
                 job = submit(f"step-{index}", ["run", "--step", str(index)], options, parents)
                 parents = [job]
             completed[index] = submit(f"gather-{index}", ["gather", "--step", str(index)], {}, parents)
@@ -417,19 +485,24 @@ def _parents(execution, bundle, name):
         return [f"gather-{index}" for index in range(len(bundle.steps))]
     if name.startswith("gather-"):
         step = int(name.split("-")[1])
-        units = [f"unit-{step}-{index}" for index, _ in enumerate(unit for unit in execution.plan.units if unit.step_index == step)]
+        units = [f"unit-{step}-{index}" for index, _ in enumerate(execution.plan.step_units(step))]
+        if step in execution.plan.validated_scatter:
+            return [f"validate-{step}", *units]
         return units or [f"gather-{index}" for index in execution.plan.dependencies[step]]
     step = int(name.split("-")[1])
+    if name.startswith("unit-") and step in execution.plan.validated_scatter:
+        return [f"validate-{step}"]
     return [f"gather-{index}" for index in execution.plan.dependencies[step]]
 
 
 def _logical_name(bundle, execution, name):
     if name == "finalize":
         return unpack(bundle.recipe.settings["name"])
-    if name.startswith("gather-"):
-        return unpack(bundle.recipe.settings["name"]) + "." + bundle.steps[int(name.split("-")[1])].name
+    if name.startswith(("gather-", "validate-")):
+        logical = unpack(bundle.recipe.settings["name"]) + "." + bundle.steps[int(name.split("-")[1])].name
+        return logical + ".validation" if name.startswith("validate-") else logical
     _, step, task = name.split("-")
-    return [unit for unit in execution.plan.units if unit.step_index == int(step)][int(task)].name
+    return execution.plan.step_units(int(step))[int(task)].name
 
 
 class _CurrentEvidence:
@@ -442,6 +515,20 @@ class _CurrentEvidence:
         self.bundle_digest = execution.bundle_digest
         self.selections = {}
         self.active = set()
+        self.batches = {}
+
+    def batch(self, step, invocation, record):
+        if step not in self.batches:
+            if record.scatter_batch is None:
+                raise BundleError("bounded scatter validation lacks immutable batch evidence")
+            path = self.directory / "results" / str(invocation.attempt_id) / "scatter.json"
+            check_file(path, record.scatter_batch)
+            batch = ScatterBatch.model_validate_json(path.read_bytes())
+            units = self.execution.plan.step_units(step)
+            if batch.count > len(units) or step not in self.execution.plan.dynamic_scatter and batch.count != len(units):
+                raise BundleError("validated scatter count disagrees with the immutable plan")
+            self.batches[step] = batch
+        return self.batches[step]
 
     def terminal(self, invocation):
         return AttemptRecord.read(
@@ -462,7 +549,7 @@ class _CurrentEvidence:
         if name in self.selections:
             if invocation != self.selections[name]:
                 raise BundleError(f"{name}: invocation changed while reading its committed result (superseded predecessor)")
-            return invocation, None
+            return invocation, self.store.roots.get(invocation.attempt_id)
         record = self.store.roots.get(invocation.attempt_id)
         if record is None:
             record = self.terminal(invocation)
@@ -485,6 +572,14 @@ class _CurrentEvidence:
             if record.committed:
                 for parent, attempt_id in record.source_attempts.items():
                     self.read(parent, attempt_id)
+                if name.startswith("validate-"):
+                    self.batch(int(name.split("-")[1]), invocation, record)
+                elif name.startswith("unit-"):
+                    _, step, task = name.split("-")
+                    bounded = int(step) in self.execution.plan.validated_scatter
+                    inactive = bounded and int(task) >= self.batches[int(step)].count
+                    if getattr(record, "scatter_inactive", False) != inactive:
+                        raise BundleError(f"{name}: terminal activity disagrees with the validated scatter")
         finally:
             self.active.remove(name)
         self.selections[name] = invocation
@@ -679,9 +774,16 @@ def current_manifest(directory):
 
 def execute(directory, operation, *, step=None, task=None):
     """One requeue-fenced invocation. No live outer orchestrator is required."""
+    from shinobi.offload._mixed_scatter import validate_batch
+    from shinobi.results import StepResult
+
     directory = Path(directory).resolve()
     bundle, execution = _load(directory)
-    name = "finalize" if operation == "finalize" else f"gather-{step}" if operation == "gather" else f"unit-{step}-{task}"
+    name = "finalize" if operation == "finalize" else f"unit-{step}-{task}" if operation == "run" else f"{operation}-{step}"
+    bounded = step in execution.plan.validated_scatter
+    units = execution.plan.step_units(step)
+    if operation == "validate" and not bounded or operation == "run" and (task is None or not 0 <= task < len(units)):
+        raise BundleError(f"{name}: invocation is outside the frozen allocation")
     invocation = Invocation(
         workflow_id=execution.workflow_id,
         bundle_digest=bundle.digest,
@@ -700,6 +802,8 @@ def execute(directory, operation, *, step=None, task=None):
         store = Store(directory)
         edges = None
         transparent = False
+        batch_artifact = None
+        inactive = False
 
         def fence():
             if _latest(directory, name) != invocation:
@@ -714,8 +818,6 @@ def execute(directory, operation, *, step=None, task=None):
             fence()
             os.environ["SHINOBI_OWNERSHIP_REGISTRY"] = execution.registry
             os.chdir(bundle.workspace)
-            if operation == "run":
-                _recover(directory, bundle, execution, name, invocation)
             parents = _parents(execution, bundle, name)
             evidence = _CurrentEvidence(directory, bundle, execution)
             verified = {parent: _read_committed(directory, bundle, execution, parent, evidence=evidence) for parent in parents}
@@ -727,10 +829,30 @@ def execute(directory, operation, *, step=None, task=None):
 
             log_directory = directory / "logs" / name / str(invocation.attempt_id)
             setup_file_logging(config.log.model_copy(update={"dir": str(log_directory), "file": "run.log"}))
-            if operation == "run":
+            if operation == "validate":
+                ref = bundle.steps[step].declaration()
+                values, _ = _inputs(bundle, step, verified)
+                slices = validate_batch(ref, values, units, Path(bundle.workspace), dynamic=step in execution.plan.dynamic_scatter)
+                path = write_new(directory / "results" / str(invocation.attempt_id) / "scatter.json", ScatterBatch(count=len(slices), values=pack(values)))
+                batch_artifact = digest_file(path)
+                result = StepResult(invocation.logical_name, 0, _SchedulerObservation(), _SchedulerObservation())
+            elif operation == "run" and bounded and task >= evidence.batches[step].count:
+                inactive = True
+                result = StepResult(invocation.logical_name, 0, _SchedulerObservation(), _SchedulerObservation(), skipped=True)
+            elif operation == "run":
+                _recover(directory, bundle, execution, name, invocation)
+                if bounded:
+                    validation, _ = verified[f"validate-{step}"]
+                    validation_record = evidence.terminal(validation)
+                    batch = evidence.batches[step]
+                    verified = {
+                        parent: _read_committed(directory, bundle, execution, parent, expected_attempt_id=attempt, evidence=evidence)
+                        for parent, attempt in validation_record.source_attempts.items()
+                    }
                 values, keys = _inputs(bundle, step, verified)
+                if bounded and pack(values) != batch.values:
+                    raise BundleError(f"{name}: resolved inputs differ from the validated scatter batch")
                 ref = _restore(directory, bundle, step)
-                units = [unit for unit in execution.plan.units if unit.step_index == step]
                 unit = units[task]
                 if ref.scatter:
                     values = _build_scatter_slices(ref, values)[task]
@@ -751,6 +873,8 @@ def execute(directory, operation, *, step=None, task=None):
                     _input_keys=keys,
                     _budget=Budget(total),
                     _result_precommit=precommit,
+                    _bounded_scatter=bounded,
+                    _allocation_fence=fence,
                     _recipe_cache=bundle.declaration().cache,
                     _recipe_cache_dir=bundle.declaration().cache_dir,
                     _recipe_sandbox=bundle.declaration().sandbox,
@@ -760,24 +884,25 @@ def execute(directory, operation, *, step=None, task=None):
                 )
             elif operation == "gather":
                 ref = bundle.steps[step].declaration()
-                units = [unit for unit in execution.plan.units if unit.step_index == step]
-                children = [_declared_result(verified[f"unit-{step}-{i}"][1], ref.step) for i in range(len(units))]
+                count = evidence.batches[step].count if bounded else len(units)
+                children = [_declared_result(verified[f"unit-{step}-{i}"][1], ref.step) for i in range(count)]
                 if ref.scatter:
-                    if children:
+                    if bounded:
+                        values = unpack(evidence.batches[step].values)
+                    elif children:
                         values = {
                             field: [getattr(child.inputs, field) for child in children] if field in ref.scatter.fields else getattr(children[0].inputs, field)
                             for field in ref.step.inputs_model.model_fields
                         }
                     else:
                         values, _ = _inputs(bundle, step, verified)
-                    result = _aggregate_scatter_results(ref.step, ref.scatter.fields, values, children)
+                    result = _aggregate_scatter_results(ref.step, ref.scatter, values, children)
                 else:
                     result = children[0]
                     transparent = True
                 edge_names = list((result.sub_results or {}).keys()) if ref.scatter else [units[0].name]
                 edges = tuple(Edge(name=key, reference=store.root_reference(verified[f"unit-{step}-{i}"][0].attempt_id)) for i, key in enumerate(edge_names))
             else:
-                from shinobi.results import StepResult
                 from shinobi.products import resolve_reference
 
                 results = {ref.name: verified[f"gather-{i}"][1] for i, ref in enumerate(bundle.steps)}
@@ -800,7 +925,7 @@ def execute(directory, operation, *, step=None, task=None):
             fence()
             lifecycle_path = Path(bundle.workspace) / ".shinobi/dataset-attempts" / f"{invocation.attempt_id}.json"
             lifecycle = None
-            if operation == "run" and lifecycle_path.exists():
+            if operation == "run" and not inactive and lifecycle_path.exists():
                 from shinobi.dataset_lifecycle import DatasetLifecycleStore
 
                 lifecycle = DatasetLifecycleStore(lifecycle_path).attempt()
@@ -815,7 +940,7 @@ def execute(directory, operation, *, step=None, task=None):
                 transparent=transparent,
                 dataset_lifecycle=lifecycle,
             )
-            record = record.model_copy(update={"source_attempts": source_attempts})
+            record = record.model_copy(update={"source_attempts": source_attempts, "scatter_batch": batch_artifact, "scatter_inactive": inactive})
             if operation == "finalize":
                 artifact = store.manifest(directory / "results" / str(invocation.attempt_id) / "manifest.json", record)
                 record = record.model_copy(update={"manifest": artifact})
@@ -838,8 +963,6 @@ def execute(directory, operation, *, step=None, task=None):
                 }
                 record = Record(**identity, state="failed", error=error)
                 if operation == "finalize":
-                    from shinobi.results import StepResult
-
                     root = bundle.declaration()
                     partial = {}
                     partial_edges = []
@@ -955,7 +1078,7 @@ def main():
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("operation", choices=("run", "gather", "finalize"))
+    parser.add_argument("operation", choices=("run", "validate", "gather", "finalize"))
     parser.add_argument("--step", type=int)
     parser.add_argument("--task", type=int, default=None)
     args = parser.parse_args()
@@ -963,9 +1086,15 @@ def main():
     execute(args.directory, args.operation, step=args.step, task=task)
 
 
-def _dispatch_unit(unit, scope, func, **kwargs):
+def _dispatch_unit(unit, scope, func, *, _bounded_scatter=False, _allocation_fence=None, **kwargs):
     from shinobi.ownership import partitioned_claim
 
+    if _bounded_scatter:
+        from shinobi.offload._mixed_scatter import ScatterGuard
+
+        if func is not None:
+            raise BundleError(f"{unit.name}: bounded allocation scatter cannot wrap a Python callable")
+        kwargs["_allocation_guard"] = ScatterGuard(unit.accesses, _allocation_fence)
     with partitioned_claim(tuple((Path(path), writes) for path, writes in unit.accesses)):
         return _dispatch(scope, func, **kwargs)
 
@@ -1015,6 +1144,7 @@ def run_local_mixed(
     import heapq
     from shinobi.cache import resolve_input_keys
     from shinobi.dataset_access import scope_has_dataset_contract
+    from shinobi.offload._mixed_scatter import validate_batch
     from shinobi.results import StepResult
     from shinobi.snapshots import singleton_boundary_fields
     from shinobi.products import resolve_reference
@@ -1025,7 +1155,7 @@ def run_local_mixed(
     declared = recipe  # what a failed run's partial result belongs to, not the copy
     recipe = _local_code_identity(recipe)
     prepared = _prepare_inputs(recipe, inputs)
-    plan = plan_declared(recipe, prepared, Path.cwd(), config=config, cache_dir=cache_dir)
+    plan = plan_declared(recipe, prepared, Path.cwd(), config=config, cache_dir=cache_dir, backend=backend)
     budget = budget or Budget(config.execution.resources.resolve()[0])
     graph = build_graph(recipe)
     results = {}
@@ -1063,18 +1193,27 @@ def run_local_mixed(
                 if failure is not None or not all(recipe.steps[parent].name in results for parent in graph.deps[index]):
                     continue
                 ref = recipe.steps[index]
-                values = _resolve_wiring(ref, prepared, results)
+                bounded = index in plan.validated_scatter
+                units = plan.step_units(index)
+                try:
+                    values = _resolve_wiring(ref, prepared, results)
+                    if bounded:
+                        slices = validate_batch(ref, values, units, Path.cwd(), dynamic=index in plan.dynamic_scatter)
+                    else:
+                        slices = _build_scatter_slices(ref, values) if ref.scatter else [values]
+                except Exception as exc:
+                    errors.append((index, None, ref.step, exc))
+                    failure, failed = exc, errors[-1]
+                    break
                 keys = resolve_input_keys(ref, input_keys or {}, results)
                 output_wired = any(isinstance(source, OutputRef) for sources in ref.wiring.values() for source in (sources if isinstance(sources, list) else [sources]))
                 if not output_wired and input_keys is None:
                     keys = None
                 boundary_wiring = input_keys is None and not ref.scatter and not scope_has_dataset_contract(ref.step)
-                slices = _build_scatter_slices(ref, values) if ref.scatter else [values]
                 groups[index] = (values, [None] * len(slices))
                 for number, one in enumerate(slices):
-                    name = f"{recipe.name}.{ref.name}" + (f"[{number}]" if ref.scatter else "")
-                    scope = ref.step.model_copy(update={"name": name})
-                    unit = next(unit for unit in plan.units if unit.step_index == index and unit.slice_index == (number if ref.scatter else None))
+                    unit = units[number]
+                    scope = ref.step.model_copy(update={"name": unit.name})
                     payloads[index, number] = (
                         unit,
                         scope,
@@ -1083,6 +1222,8 @@ def run_local_mixed(
                             _config=config.model_copy(deep=True),
                             _budget=budget,
                             _run_id=str(uuid4()),
+                            _bounded_scatter=bounded,
+                            _allocation_fence=refuse_if_stopped,
                             _input_keys=keys,
                             _wired_fields=set(ref.wiring),
                             _boundary_fields=frozenset(field for field, source in ref.wiring.items() if isinstance(source, InputRef)) if boundary_wiring else frozenset(),
@@ -1102,7 +1243,7 @@ def run_local_mixed(
                     heapq.heappush(queued, (index, number))
                 pending.remove(index)
                 if not slices:
-                    results[ref.name] = _aggregate_scatter_results(ref.step, ref.scatter.fields, values, [])
+                    results[ref.name] = _aggregate_scatter_results(ref.step, ref.scatter, values, [])
             parked = False
             generation = 0
             while queued and len(running) < workers and failure is None:
@@ -1157,7 +1298,7 @@ def run_local_mixed(
                 values, children = groups[index]
                 if all(child is not None for child in children):
                     ref = recipe.steps[index]
-                    results[ref.name] = _aggregate_scatter_results(ref.step, ref.scatter.fields, values, children) if ref.scatter else children[0]
+                    results[ref.name] = _aggregate_scatter_results(ref.step, ref.scatter, values, children) if ref.scatter else children[0]
             if failure is not None:
                 for future in list(running):
                     if future.cancel():

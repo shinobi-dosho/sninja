@@ -280,15 +280,18 @@ def _scatter_display(ref, known: list[dict[str, Any]], slices: list[list[dict[st
     counts = [len(per) for per in slices] if slices and all(per is not None for per in slices) else None
     scatter_slices = (min(counts), max(counts)) if counts else None
     count = _count_text(scatter_slices)
+    if known and scatter_slices is None and ref.scatter.max_count is not None:
+        count = f"; up to {ref.scatter.max_count} slices"
+    slot_label = f"; slots({', '.join(ref.scatter.slot_fields)})" if ref.scatter.slot_fields else ""
 
     def preview(name: str) -> str:
         shared, value = _shared_value(name, known)
         return _display_value(value if shared else ref.wiring.get(name, "<unresolved>"))
 
-    values = tuple(f"{name} = {preview(name)}" for name in fields)
+    values = tuple(f"{name} = {preview(name)}" for name in ref.scatter.bound_fields)
     if len(fields) == 1:
-        return f": {values[0]} [scatter{count}]", (), scatter_slices
-    return f" [scatter zip({', '.join(fields)}){count}]", values, scatter_slices
+        return f": {values[0]} [scatter{count}{slot_label}]", values[1:], scatter_slices
+    return f" [scatter zip({', '.join(fields)}){count}{slot_label}]", values, scatter_slices
 
 
 def render_dag(steps: list[TraceStep], *, details: bool = False, width: int = 120) -> str:

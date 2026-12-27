@@ -74,12 +74,26 @@ from shinobi.sandbox import (
     validate_harvest_paths,
 )
 from shinobi.steps.loops import passthrough_result, should_skip
-from shinobi.steps.schema import _ProductReservations, _slice_descendants, Cab, InputRef, Mutability, OutputRef, Recipe, Scope, StepRef, validate_declared_writes, write_path_fields
+from shinobi.steps.schema import (
+    _ProductReservations,
+    _slice_descendants,
+    Cab,
+    InputRef,
+    Mutability,
+    OutputRef,
+    Recipe,
+    ScatterSpec,
+    Scope,
+    StepRef,
+    validate_declared_writes,
+    write_path_fields,
+)
 from shinobi.wranglers import apply_wranglers
 
 if TYPE_CHECKING:
     from shinobi.dataset_backends import DatasetBackendCapability
     from shinobi.fits_lifecycle import FITSBackendCapability
+    from shinobi.offload._mixed_scatter import ScatterGuard
 
 # Run-log records (step lifecycle + captured tool output) go through the
 # `shinobi` logger hierarchy; nothing prints unless a handler is attached
@@ -1121,7 +1135,7 @@ def _attach_partial_result(
                 values, children = slices[index]
                 present = {n: one for n, child in enumerate(children) if (one := raised.get((index, n)) if child is None else child) is not None}
                 if present:
-                    completed[ref.name] = _aggregate_scatter_results(ref.step, ref.scatter.fields, values, list(present.values()), indices=list(present))
+                    completed[ref.name] = _aggregate_scatter_results(ref.step, ref.scatter, values, list(present.values()), indices=list(present))
         step = None
         if failed is not None:
             index, slice_idx, scope, error = failed
@@ -1341,6 +1355,7 @@ def _dispatch(
     _result_precommit: Callable[[StepResult], None] | None = None,
     _result_commit: Callable[[StepResult, Callable[[], None]], None] | None = None,
     _publication_gate: Callable[[Callable[[], None]], None] | None = None,
+    _allocation_guard: ScatterGuard | None = None,
     _workspace_claimed: bool = False,
     _dataset_lifecycle: Any | None = None,
     _validated_inputs: BaseModel | None = None,
@@ -1720,6 +1735,7 @@ def _dispatch(
                     # next leaf consumes it, so nothing can wait for the end.
                     _publication_gate=None if mutation else hold_publication,
                     _workspace_claimed=True,
+                    _allocation_guard=_allocation_guard,
                     _dataset_lifecycle=lifecycle,
                     _validated_inputs=validated_inputs,
                     _planned_inputs=planned_inputs,
@@ -1882,7 +1898,8 @@ def _dispatch(
     if _cache_path is None and not _workspace_claimed:
         from shinobi.ownership import acquire_workspace, ownership_workspace, scope_declares_writes, scope_path_accesses, scope_requires_ownership
 
-        if scope_requires_ownership(scope):
+        needs_claim = bool(_allocation_guard.accesses) if _allocation_guard is not None else scope_requires_ownership(scope)
+        if needs_claim:
             # Ownership must see exactly the values execution will see,
             # including defaults and default factories. Validate once and
             # thread that instance into ExecContext: validating separately
@@ -1896,7 +1913,7 @@ def _dispatch(
             writes = [path for path, writes in accesses if writes]
             if writes:
                 workspace = ownership_workspace(launch_workspace, writes)
-            elif scope_declares_writes(scope):
+            elif _allocation_guard is None and scope_declares_writes(scope):
                 workspace = launch_workspace.resolve()
                 accesses.append((workspace, True))
             else:
@@ -1939,6 +1956,7 @@ def _dispatch(
                     _result_commit=_result_commit,
                     _publication_gate=_publication_gate,
                     _workspace_claimed=True,
+                    _allocation_guard=_allocation_guard,
                     _boundary_fields=_boundary_fields,
                     _assembled_boundary_fields=_assembled_boundary_fields,
                     overwrite_steps=overwrite_steps,
@@ -2010,6 +2028,10 @@ def _dispatch(
     if _validated_inputs is None:
         _validated_inputs = _validate_inputs(scope, kwargs)
     validate_derived_read_scope(scope)
+    output_generation = None
+    if _allocation_guard is not None:
+        _allocation_guard.verify(scope, _validated_inputs)
+        output_generation = _allocation_guard.current_generation()
     # Mutation-chain snapshots (shinobi.snapshots) ride on caching being on
     # *somewhere* in the effective chain, not on this scope being cacheable.
     # An uncached mutating step inside an otherwise-cached recipe still has
@@ -2023,7 +2045,7 @@ def _dispatch(
     # A top-level target is almost always a Recipe, so gating reconciliation
     # on the leaf-level answer meant it never ran outside the tests that
     # called it directly.
-    snapshots_active = config.cache.snapshots.mode != "off" and (cache_enabled or bool(_recipe_cache) or config.cache.enabled)
+    snapshots_active = _allocation_guard is None and config.cache.snapshots.mode != "off" and (cache_enabled or bool(_recipe_cache) or config.cache.enabled)
     snapshots_enabled = snapshots_active and not isinstance(scope, Recipe)
     if _cache_path is None and snapshots_active:
         # Crash recovery, before any step of this run looks at the disk --
@@ -2149,7 +2171,7 @@ def _dispatch(
         manifest = get_cache_manifest(cache_dir_value)
         prepared_for_key = ctx.prepare_inputs()
         derived_identity = strict_leaf.select_derived_states(get_journal(cache_dir_value)) if strict_leaf is not None else None
-        cache_key = compute_cache_key(scope, func, prepared_for_key, _input_keys, execution_identity, derived_identity)
+        cache_key = compute_cache_key(scope, func, prepared_for_key, _input_keys, execution_identity, derived_identity, write_destinations=_allocation_guard is not None)
         if required_key is not None and cache_key != required_key:
             raise DatasetLifecycleUnavailableError(f"required cache {cache_path!r} key mismatch: expected {required_key}, computed {cache_key}")
         if required_key is None and strict_leaf is not None and strict_leaf.lifecycle.kind is LifecycleFamily.FITS:
@@ -2159,6 +2181,7 @@ def _dispatch(
             cache_key,
             scope,
             prepared_for_key,
+            output_generation=output_generation,
             defer_fits_fields=strict_leaf.deferred_output_fields()
             if _cache_path is not None and strict_leaf is not None and strict_leaf.lifecycle.kind is LifecycleFamily.FITS
             else (),
@@ -2282,6 +2305,8 @@ def _dispatch(
         # The run may have been stopped while this step was being prepared. A
         # function body runs in this process, where nothing could stop it.
         refuse_if_stopped()
+        if _allocation_guard is not None:
+            output_generation = _allocation_guard.begin_write()
         if func is None:
             result = ctx.run()
         else:
@@ -2380,7 +2405,7 @@ def _dispatch(
             # committed result could name a state with nothing snapshotted.
             def _record_cache() -> None:
                 if cacheable:
-                    manifest.record(cache_path, cache_key, result, run_id=run_id, product_contract=contract, products=products)
+                    manifest.record(cache_path, cache_key, result, run_id=run_id, product_contract=contract, products=products, output_generation=output_generation)
 
             def _commit() -> None:
                 if strict_leaf is not None and strict_leaf.lifecycle.kind is LifecycleFamily.FITS and cacheable:
@@ -2699,6 +2724,15 @@ class ScatterError(ValueError):
     """
 
 
+def _scatter_slot_values(ref: StepRef, values: dict[str, Any]) -> dict[str, list[Any]]:
+    assert ref.scatter is not None
+    slots = {field: values.get(field) for field in ref.scatter.slot_fields}
+    for field, items in slots.items():
+        if not isinstance(items, list) or len(items) != ref.scatter.max_count:
+            raise ScatterError(f"step '{ref.name}' scatter slot '{field}' must supply a list of exactly {ref.scatter.max_count} values")
+    return slots
+
+
 def _build_scatter_slices(ref: StepRef, sub_kwargs: dict[str, Any]) -> list[dict[str, Any]]:
     """Build per-slice kwargs for a scattered step.
 
@@ -2721,10 +2755,13 @@ def _build_scatter_slices(ref: StepRef, sub_kwargs: dict[str, Any]) -> list[dict
         lengths_str = ", ".join(sorted(str(length) for length in lengths))
         raise ScatterError(f"step '{ref.name}' scatter fields {fields} have different lengths: {lengths_str}")
     n = lengths.pop()
+    if spec.max_count is not None and n > spec.max_count:
+        raise ScatterError(f"step '{ref.name}' scatter length {n} exceeds max_count {spec.max_count}")
+    _scatter_slot_values(ref, sub_kwargs)
     slices: list[dict[str, Any]] = []
     for i in range(n):
         slice_kwargs = dict(sub_kwargs)
-        for field in fields:
+        for field in spec.bound_fields:
             slice_kwargs[field] = sub_kwargs[field][i]
         slices.append(slice_kwargs)
     return slices
@@ -2776,7 +2813,7 @@ def _scatter_kind(scope: Scope) -> str:
 
 def _aggregate_scatter_results(
     scope: Scope,
-    scatter_fields: list[str],
+    scatter_fields: list[str] | ScatterSpec,
     sub_kwargs: dict[str, Any],
     slices: list[StepResult],
     *,
@@ -2794,6 +2831,12 @@ def _aggregate_scatter_results(
     result, because they raised or never ran. The aggregate is then a failure
     too, with returncode 1 if every slice present succeeded.
     """
+    if isinstance(scatter_fields, ScatterSpec):
+        spec = scatter_fields
+        scatter_fields = spec.bound_fields
+        if spec.slot_fields:
+            count = len(sub_kwargs[spec.fields[0]])
+            sub_kwargs = {**sub_kwargs, **{field: sub_kwargs[field][:count] for field in spec.slot_fields}}
     scatter_set = set(scatter_fields)
     InputsModel = _scatter_inputs_model(scope, scatter_set)
     OutputsModel = _scatter_outputs_model(scope)
@@ -3121,7 +3164,7 @@ def _run_recipe(
                     # and immediately release dependents.
                     _step_completed(
                         i,
-                        _aggregate_scatter_results(ref.step, ref.scatter.fields, sub_kwargs, []),
+                        _aggregate_scatter_results(ref.step, ref.scatter, sub_kwargs, []),
                     )
                     return
                 scatter_sub_kwargs[i] = sub_kwargs
@@ -3335,7 +3378,7 @@ def _run_recipe(
                                 ref = recipe.steps[i]
                                 aggregated = _aggregate_scatter_results(
                                     ref.step,
-                                    ref.scatter.fields,
+                                    ref.scatter,
                                     scatter_sub_kwargs[i],
                                     [r for r in completed if r is not None],
                                 )

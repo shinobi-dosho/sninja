@@ -125,7 +125,7 @@ from typing import Any, Callable
 
 from shinobi.results import StepResult
 from shinobi.storage import JsonFileStore
-from shinobi.steps.schema import Cab, Scope, mutated_path_fields, path_fields, output_path_values, static_output_values
+from shinobi.steps.schema import Cab, Scope, mutated_path_fields, path_fields, output_path_values, static_output_values, write_path_fields
 
 
 _path_hash_cache: dict[Path, Any] = {}
@@ -649,6 +649,8 @@ def compute_cache_key(
     input_keys: dict[str, Any] | None = None,
     execution: ExecutionIdentity | None = None,
     derived_identity: Any | None = None,
+    *,
+    write_destinations: bool = False,
 ) -> str:
     """Hash execution identity, canonicalized params and upstream state.
 
@@ -695,6 +697,7 @@ def compute_cache_key(
     validate_derived_read_scope(scope)
     input_paths = path_fields(scope.inputs_model)
     mutated_paths = mutated_path_fields(scope)
+    destinations = write_path_fields(scope) if write_destinations else set()
     wired = set(input_keys or ())
 
     execution = execution or ExecutionIdentity()
@@ -728,7 +731,12 @@ def compute_cache_key(
         value = prepared[name]
         from shinobi.products import has_product_value, iter_product_paths, product_cache_value
 
-        if has_product_value(value):
+        if name in destinations:
+            # Bounded scatter treats output and scratch destinations as
+            # parameters. Their prior contents are covered by ownership and
+            # the separately recorded output generation.
+            parts.append([name, product_cache_value(value) if has_product_value(value) else repr(value)])
+        elif has_product_value(value):
             parts.append([name, product_cache_value(value)])
             if name not in wired:
                 parts.append([name, "physical", [_hash_path(path) for path in iter_product_paths(value)]])
@@ -929,14 +937,14 @@ class CacheManifest(JsonFileStore):
     :class:`shinobi.storage.JsonFileStore` for its transaction contract.
     """
 
-    def check(self, step_path: str, cache_key: str, scope: Scope, prepared: dict[str, Any], *, defer_fits_fields=(), candidate=None) -> StepResult | None:
+    def check(self, step_path: str, cache_key: str, scope: Scope, prepared: dict[str, Any], *, defer_fits_fields=(), candidate=None, output_generation=None) -> StepResult | None:
         """`None` on any kind of miss (no entry, key mismatch, or a
         required output or recorded concrete product that no longer exists) -- otherwise
         a synthesized `StepResult(cached=True)` restored from the
         manifest's persisted outputs.
         """
         entry = candidate if candidate is not None else self.read().get(step_path)
-        if not isinstance(entry, dict) or entry.get("cache_key") != cache_key:
+        if not isinstance(entry, dict) or entry.get("cache_key") != cache_key or entry.get("output_generation") != output_generation:
             return None
         contract = product_contract(scope, prepared)
         if not contract["reusable"]:
@@ -1047,7 +1055,15 @@ class CacheManifest(JsonFileStore):
         return self.update(mutate)
 
     def record(
-        self, step_path: str, cache_key: str, result, run_id: str | None = None, *, product_contract: dict[str, Any] | None = None, products: list[str] | None = None
+        self,
+        step_path: str,
+        cache_key: str,
+        result,
+        run_id: str | None = None,
+        *,
+        product_contract: dict[str, Any] | None = None,
+        products: list[str] | None = None,
+        output_generation=None,
     ) -> None:
         """Persist the *whole* outputs model (not just path-valued
         fields) -- a downstream step wired to a non-path (e.g. wrangled)
@@ -1071,6 +1087,8 @@ class CacheManifest(JsonFileStore):
 
         def mutate(data: dict[str, Any]) -> None:
             data[step_path] = cache_entry(cache_key, result, run_id, product_contract=product_contract, products=products)
+            if output_generation is not None:
+                data[step_path]["output_generation"] = output_generation
 
         self.update(mutate)
 
