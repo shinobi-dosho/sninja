@@ -2,9 +2,8 @@ Cab ownership and integration
 =============================
 
 Dosho provides reusable cab schemas and argument formatting; Shinobi provides
-workflow execution. These contracts apply to ``sninja`` 1.0.0 or newer (and the
-earlier ``stimela-ninja`` 0.2.0b1 beta) and ``dosho`` 0.2.0b2 or newer. Recipes
-are declared Python DAGs.
+workflow execution. These contracts apply to ``sninja`` 1.0.0b1 or newer and ``dosho`` 1.0.0b1 or
+newer. Recipes are declared Python DAGs.
 
 Ownership and dependency
 ------------------------
@@ -15,7 +14,7 @@ owns declared framework types, DAG construction and wiring, scheduling,
 execution and backends, filesystem enforcement, dataset lifecycle and recovery,
 and caching.
 
-``sninja`` requires ``dosho[validation]>=0.2.0b2,<0.3`` and Pydantic
+``sninja`` requires ``dosho[validation]>=1.0.0b1,<1.1`` and Pydantic
 2.14 or newer. Dosho's base catalogue remains readable without Pydantic or
 Shinobi. Its ``validation`` extra provides reusable Pydantic structures and a
 compiler without importing Shinobi. Install Shinobi to obtain runnable
