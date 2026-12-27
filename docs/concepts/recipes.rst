@@ -311,6 +311,8 @@ Rules:
 
 * every scattered field must be a list at runtime;
 * all scattered fields for one step must have the same length;
+* ``ScatterSpec(max_count=M, fields=[...])`` limits that length to a positive
+  integer ``M``;
 * the step's schema describes one slice (e.g. ``ms: str``), not the list;
 * a downstream step can scatter over a gathered output in turn, or consume the
   whole list as a single input.
@@ -318,6 +320,16 @@ Rules:
 Declare ``placement=SlurmPlacement(...)`` on an outer branch to compile a bounded
 scattered recipe. Placement is separate from leaf ``Resources`` and is displayed
 in dry runs. See :doc:`../offloading` for supported boundaries and ownership.
+
+An explicitly placed atomic cab can also declare ``slot_fields``. Supply each
+slot field as a constant list or from a recipe input, with exactly ``max_count``
+elements. Slice ``i`` receives element ``i`` of each zip field and slot field.
+The zip lists determine the active count. Slot fields can reserve one output
+prefix and scratch directory per potential slice while an upstream step finds
+out how many scientific slices there are. Gathered inputs and outputs contain
+only active slices, in index order. Running the same declaration locally uses
+the same batch validation and filesystem checks. See
+:ref:`bounded-placed-scatter` for a read-only WSClean example.
 
 .. _declared-loops:
 
@@ -425,8 +437,9 @@ A recipe with explicit ``SlurmPlacement`` boundaries can compile bounded
 outer scatters into allocations that execute their inner DAGs locally. This
 route supports native and Apptainer tools and typed aggregate outputs; the
 submitter exits after handing off scheduler dependencies and finalization.
-Conflicting accesses require declared ordering, and dynamically sized scatters
-and nested allocation boundaries are refused.
+Conflicting accesses require declared ordering. Explicitly placed atomic cabs
+can use a declared upper bound when their slice count depends on an upstream
+result. Nested allocation boundaries are refused.
 
 The legacy flat argv compiler accepts purely declarative binary-cab recipes
 with path-only inter-step data. In that route, steps that rewrite shared paths

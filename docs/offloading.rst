@@ -55,8 +55,8 @@ A worker-run container gets the same thread-pool variables as a local one (see
 at submission (``--config`` file included) rather than the compute node's
 default config file.
 Native module-level pysteps are trusted Python, just as in a local recipe.
-Arbitrary orchestration, nested allocation boundaries, dynamically sized
-scatters, unresolved writes and authoritative FITS lifecycle scopes are refused.
+Arbitrary orchestration, nested allocation boundaries, unbounded scatter
+counts, unresolved writes and authoritative FITS lifecycle scopes are refused.
 Declared loops anywhere in a placed graph are refused before execution, both
 locally and when compiling; this route does not implement convergence guards.
 The existing flat ``--worker`` protocol and argv compiler remain available.
@@ -79,6 +79,69 @@ true lifecycle root in both modes. Generic nested strict dataset recipes remain
 unsupported. Declared CREATE parents are created under ownership before the
 same path/snapshot proof is repeated. Authoritative FITS and dataset-mutating
 inner scatters retain their existing refusals.
+
+.. _bounded-placed-scatter:
+
+Bounded writable scatter
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+The read-only WSClean cab can use a single fixed, protected MSv2 while an
+upstream step discovers its field IDs. Give each potential slice an independent
+output prefix and temporary directory under its own directory in the workspace.
+The cab declares the FITS families and temporary writes. Use a configured
+``wsclean-readonly`` cab and wire the discovery step's list of WSClean field
+selectors into the outer scatter::
+
+    from pathlib import Path
+    from shinobi import ScatterSpec, SlurmPlacement
+
+    capacity = 4
+    recipe.add_step(
+        "image", wsclean_readonly,
+        ms=[input_ms], field=recipe.outputs.discover.fields,
+        prefix=[f"slot-{i}/image" for i in range(capacity)],
+        temp_dir=[Path(f"slot-{i}/tmp") for i in range(capacity)],
+        scatter=ScatterSpec(fields=["field"], max_count=capacity, slot_fields=["prefix", "temp_dir"]),
+        placement=SlurmPlacement(max_parallel=2),
+    )
+
+The planner resolves canonical access paths for each potential slot, including
+explicit destinations, implicit outputs, scratch, harvest, finite product
+families and the MS closure. Slots may share read-only paths. Scientific inputs
+that affect the footprint have to resolve before submission, and a write may
+not overlap another slot, a protected read, a container image, or workflow
+storage, including the caches of sibling and nested scopes. Writable paths
+cannot contain parent traversal or symlinked components. Bounded scatter checks
+for links and special files in output and scratch trees before launching the
+cab, before harvest, and before publishing results or cache entries. Scratch
+files are omitted from gathered outputs.
+Wranglers can supply scalar outputs. Path outputs need a declaration that
+fixes their destination before execution. Bounded
+allocation scatter requires an atomic executable cab. In-place path mutations,
+wildcard directory components and discovery-based product families are outside
+this profile. The MS read must name one fixed concrete dataset. A runnable
+physical fixture is in ``tests/slurm_physical/bounded_wsclean.py``.
+
+The array has the exact size when a known zip list fixes that size. Otherwise
+the array has ``max_count`` slots. A scheduler job validates the complete
+realized batch against the frozen plan before the array runs. Its record pins
+the predecessor attempts, and each active worker rechecks its footprint under
+its own claim. An inactive task records that it was unused and leaves its slot's
+files, cache entry and write generation alone. Gather accepts current terminal
+evidence for every submitted task and returns the active slice results in
+order. A zero-length batch gathers successfully with empty lists. A failed
+validation or active task prevents a successful gather and finalizer. Requeues
+invalidate dependent evidence tied to earlier attempts.
+
+Each bounded writer records a new generation for its reserved write paths
+before a backend launch. Ordinary skip-cache entries for the slot bind that
+generation separately from the scientific key. An interrupted, failed or
+uncached write therefore invalidates earlier reusable results for overlapping
+slots, including entries in another cache directory that shares the ownership
+registry. Ordinary owners fence previously tracked overlapping outputs when
+acquiring write authority, before they can run or recover writes. An inactive
+task does not remove earlier products. Local and Slurm
+execution use the same rules.
 
 Version-7 mixed attempt records preserve typed aggregate outputs, ordered child
 references, lifecycle evidence and producer identities, including synthetic

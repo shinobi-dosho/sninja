@@ -57,6 +57,8 @@ class Record(AttemptRecord):
     stderr_children: bool = False
     manifest: Artifact | None = None
     legacy_source: LegacySource | None = None
+    scatter_batch: Artifact | None = Field(default=None, exclude_if=lambda value: value is None)
+    scatter_inactive: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def _closed_node(self):
@@ -68,6 +70,10 @@ class Record(AttemptRecord):
             raise BundleError("duplicate child edge name")
         if self.transparent and len(self.edges) != 1:
             raise BundleError("transparent gather requires exactly one unit")
+        if self.scatter_inactive and (self.state != "skipped" or self.edges or self.output_keys or self.cache_key or self.lifecycle or self.scatter_batch):
+            raise BundleError("inactive scatter slot cannot publish scientific output or lifecycle evidence")
+        if self.scatter_batch and (self.state != "succeeded" or self.edges or self.output_keys or self.cache_key or self.lifecycle):
+            raise BundleError("scatter validation cannot publish scientific output or lifecycle evidence")
         for stream in ("stdout", "stderr"):
             if getattr(self, stream + "_children") and getattr(self, stream + "_artifact") is not None:
                 raise BundleError("stream cannot contain both own and concatenated diagnostics")
@@ -80,6 +86,8 @@ class RootSummary(WireModel):
     workflow_id: UUID
     attempt_id: UUID
     step_path: str
+    scatter_batch: Artifact | None = None
+    scatter_inactive: bool = False
     bundle_digest: str
     state: Literal["running", "succeeded", "failed", "cached", "skipped", "unknown"]
     source_attempts: dict[str, UUID] = Field(default_factory=dict)
@@ -219,6 +227,8 @@ class Store:
                     self._artifacts.add((artifact.sha256, artifact.size))
             if record.manifest is not None:
                 check_file(self.directory / "results" / str(record.attempt_id) / "manifest.json", record.manifest)
+            if record.scatter_batch is not None:
+                check_file(self.directory / "results" / str(record.attempt_id) / "scatter.json", record.scatter_batch)
             for edge in record.edges:
                 if edge.reference.owner == record.attempt_id:
                     if edge.reference.address != (*record.address, edge.name):

@@ -178,9 +178,19 @@ def _build_graph(recipe: "Recipe") -> RecipeGraph:
                 f"step '{ref.name}' is a nested Recipe declaring resources -- declare them on the leaf steps that do the work, not on the recipe containing them"
             )
         if ref.scatter is not None:
+            if ref.scatter.slot_fields and ref.placement is None:
+                raise RecipeGraphError(f"step '{ref.name}' scatter slot fields require explicit Slurm placement")
             for field in ref.scatter.fields:
                 if not _is_input_field(step_scope, field):
                     raise RecipeGraphError(f"step '{ref.name}' declares scatter over '{field}', which is not a field of {step_scope.inputs_model.__name__}")
+            for field in ref.scatter.slot_fields:
+                if field not in step_scope.inputs_model.model_fields:
+                    raise RecipeGraphError(f"step '{ref.name}' scatter slot '{field}' must be a declared input field")
+                source = ref.wiring.get(field)
+                if source is None and field not in ref.params:
+                    raise RecipeGraphError(f"step '{ref.name}' scatter slot '{field}' must be supplied explicitly")
+                if any(isinstance(item, OutputRef) for item in (source if isinstance(source, list) else [source])):
+                    raise RecipeGraphError(f"step '{ref.name}' scatter slot '{field}' cannot depend on a step output")
         for field in ref.params:
             if not _is_input_field(step_scope, field):
                 raise RecipeGraphError(f"step '{ref.name}' sets constant param '{field}', which is not a field of {step_scope.inputs_model.__name__}")

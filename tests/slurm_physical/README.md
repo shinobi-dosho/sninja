@@ -509,3 +509,65 @@ The published submission contains per-invocation logs, terminal records and
 finalizer never exposes an older success. Inspect the accepted `jobs/step-0.json` to identify the Slurm
 array for a controlled requeue test. Change placement partition/resources only
 in a reviewed fixture copy for sites without the example `dev` partition.
+
+### Bounded WSClean scatter
+
+`bounded_wsclean.py:recipe` discovers field IDs from one fixed MSv2 and runs
+`wsclean-readonly` in an Apptainer image. It uses the Dosho catalogue, the FITS
+extra, python-casacore and NumPy in the shared worker environment. Use a fresh
+shared workspace with a disposable copy of a small, imageable MS inside it and
+a WSClean SIF visible at the same absolute path on every node. From that
+workspace, with the qualified shared ownership registry configured:
+
+```sh
+export PYTHONPATH=/data/source/tests/slurm_physical:/data/source/src
+export SHINOBI_BOUNDED_WSCLEAN_MS="$PWD/seed.ms"
+export SHINOBI_BOUNDED_WSCLEAN_IMAGE=/data/images/wsclean.sif
+export SHINOBI_BOUNDED_WSCLEAN_CAPACITY=3
+export SHINOBI_BOUNDED_WSCLEAN_PARTITION=dev
+/data/env/bin/python -m check_bounded_wsclean snapshot \
+  --ms "$SHINOBI_BOUNDED_WSCLEAN_MS" > ms-before.json
+/data/env/bin/sninja compile bounded_wsclean:recipe --workdir "$PWD" \
+  --code-root /data/source/tests/slurm_physical
+/data/env/bin/sninja compile bounded_wsclean:recipe --submit --workdir "$PWD" \
+  --code-root /data/source/tests/slurm_physical --worker-python /data/env/bin/python
+```
+
+After Slurm finishes, set `FIRST` to the submission directory printed at
+launch and `COUNT` to the number of selected field IDs in the seed. Check and
+hash the first run before submitting the replay.
+
+```sh
+/data/env/bin/python -m check_bounded_wsclean check --submission "$FIRST" \
+  --ms "$SHINOBI_BOUNDED_WSCLEAN_MS" --baseline ms-before.json --count "$COUNT" > first.json
+```
+
+Submit the same recipe in the same workspace with the same cache settings.
+After it finishes, set `REPLAY` to its submission directory, then verify cache
+reuse and compare its FITS hashes with the first run.
+
+```sh
+/data/env/bin/python -m check_bounded_wsclean check --submission "$REPLAY" \
+  --ms "$SHINOBI_BOUNDED_WSCLEAN_MS" --baseline ms-before.json --count "$COUNT" \
+  --cached --previous first.json > replay.json
+```
+
+After the replay check succeeds, submit with `--count 0`. Set `ZERO` to its
+submission directory and check the inactive slots once Slurm finishes.
+
+```sh
+/data/env/bin/python -m check_bounded_wsclean check --submission "$ZERO" \
+  --ms "$SHINOBI_BOUNDED_WSCLEAN_MS" --baseline ms-before.json --count 0 \
+  --previous first.json > zero.json
+```
+
+The checker queries Slurm and verifies the current attempt chain, ordered
+family outputs, FITS validity, cache reuse, and preservation of scientific MS
+files. `table.lock` files are excluded from the MS comparison. The zero-active
+check verifies an empty gather while preserving prior FITS files. Retain the
+submission directories, scheduler accounting and the JSON evidence files.
+
+The 2026-12-27 Kudu qualification of `59ea6da` verified one active slot out
+of three on the initial run, one cached slot out of three on replay, and zero
+active slots out of three on the empty run. All 81 scientific MS files were
+unchanged. Evidence is in `/data/bounded-scatter-b1-vA0UxjWR/evidence/59ea6da`.
