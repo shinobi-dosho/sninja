@@ -747,6 +747,7 @@ class ExecContext:
         self.outputs = None
         self._backend_override = backend_override
         self._recipe_backend = recipe_backend
+        self._allocation_guard: ScatterGuard | None = None
         self._config = config
         self._cache_enabled = cache_enabled
         # An explicit call-level `cache=False` (`sninja run --no-cache`) is
@@ -991,6 +992,7 @@ class ExecContext:
                 planned_inputs=self._planned_inputs,
                 product_captures=getattr(self, "_product_captures", None),
                 config=self._config,
+                allocation_guard=self._allocation_guard,
             )
         elif isinstance(self.scope, Recipe):
             result = _run_recipe(
@@ -2109,11 +2111,14 @@ def _dispatch(
         dataset_lifecycle=_dataset_lifecycle,
         publication_gate=_publication_gate,
     )
+    ctx._allocation_guard = _allocation_guard
 
     ctx.validate_contained_inputs()
 
     def validate_ordinary_outputs(result):
         if result.success:
+            if _allocation_guard is not None:
+                _allocation_guard.validate_products(scope, result.outputs, ctx.prepare_inputs(), Path.cwd())
             validate_dataset_outputs = getattr(strict_leaf, "validate_output_paths", None)
             if validate_dataset_outputs is not None:
                 validate_dataset_outputs(result.outputs)
@@ -2542,6 +2547,7 @@ def _run_cab(
     planned_inputs: BaseModel | dict[str, Any] | _ProductReservations | None = None,
     product_captures: dict[int, tuple[StepResult, list[str] | None]] | None = None,
     config: AppConfig | None = None,
+    allocation_guard: ScatterGuard | None = None,
 ) -> StepResult:
     # `build_argv` would refuse this too, but only after the sandbox, stale
     # output clearing and parent creation below. `ctx.run()` from a bound
@@ -2652,6 +2658,9 @@ def _run_cab(
     capture_outputs = outputs
     if sandbox_dir is not None:
         outputs = relativize_path_outputs(cab, outputs, workspace)
+    if run.returncode == 0 and allocation_guard is not None:
+        allocation_guard.validate_products(cab, outputs, run_inputs, workspace, sandbox=sandbox_dir, capture=capture)
+    if sandbox_dir is not None:
         if run.returncode == 0:
             validate_harvest_paths(cab, outputs, run_inputs, sandbox_dir, workspace, dataset_resources or set(), _capture=capture)
             prune_unused_parents(precreated, prepared_observations)

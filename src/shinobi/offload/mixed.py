@@ -149,7 +149,7 @@ def plan_mixed(bundle):
 
 def plan_declared(recipe, values, workspace, digest="local", *, config=None, cache_dir=None, callable_steps=frozenset(), backend=None):
     from shinobi.ownership import scope_path_accesses, _resolved_leaf_inputs
-    from shinobi.offload._mixed_scatter import capacity_slices, check_profile, declared_image_paths, footprint, overlaps_protected
+    from shinobi.offload._mixed_scatter import capacity_slices, check_profile, declared_image_paths, effective_cache_paths, footprint, overlaps_protected
     from shinobi.offload.slurm import _require_static_write_declarations
     from shinobi.steps.schema import static_wiring_values, gathered_output_values, planned_output_values
 
@@ -158,6 +158,7 @@ def plan_declared(recipe, values, workspace, digest="local", *, config=None, cac
     config = config or AppConfig()
     workspace = Path(workspace).resolve()
     images = tuple(declared_image_paths(recipe, workspace))
+    cache_paths = effective_cache_paths(recipe, workspace, config.cache.dir, cache_dir)
     graph = build_graph(recipe)
     outputs = {}
     units = []
@@ -222,8 +223,7 @@ def plan_declared(recipe, values, workspace, digest="local", *, config=None, cac
             name = f"{recipe.name}.{ref.name}" + (f"[{number}]" if ref.scatter else "")
             unit_scope = ref.step.model_copy(update={"name": name})
             if bounded:
-                cache_root = workspace / (cache_dir or ref.step.cache_dir or recipe.cache_dir or config.cache.dir)
-                accesses = footprint(unit_scope, one, workspace, deferred=deferred, closure_cache=closure_cache, images=images, metadata_paths=(cache_root,))
+                accesses = footprint(unit_scope, one, workspace, deferred=deferred, closure_cache=closure_cache, images=images, metadata_paths=cache_paths)
                 units.append(Unit(step_index=index, slice_index=number, name=name, known=pack(one), accesses=accesses))
                 continue
             for leaf, leaf_inputs, unresolved in _resolved_leaf_inputs(ref.step, one, step_inputs={}, workspace=workspace, unresolved_inputs=deferred):
@@ -251,6 +251,8 @@ def plan_declared(recipe, values, workspace, digest="local", *, config=None, cac
         for unit in units:
             if any(write and overlaps_protected(Path(path), images) for path, write in unit.accesses):
                 raise BundleError(f"{unit.name}: scatter workflow write overlaps a container image")
+            if any(write and overlaps_protected(Path(path), cache_paths) for path, write in unit.accesses):
+                raise BundleError(f"{unit.name}: scatter workflow write overlaps a cache directory")
     ancestors = {}
     for index in graph.topological_indices():
         ancestors[index] = set(graph.deps[index])
@@ -777,7 +779,7 @@ def current_manifest(directory):
 
 def execute(directory, operation, *, step=None, task=None):
     """One requeue-fenced invocation. No live outer orchestrator is required."""
-    from shinobi.offload._mixed_scatter import validate_batch
+    from shinobi.offload._mixed_scatter import effective_cache_paths, validate_batch
     from shinobi.results import StepResult
 
     directory = Path(directory).resolve()
@@ -828,6 +830,10 @@ def execute(directory, operation, *, step=None, task=None):
             source_attempts = {parent: item[0].attempt_id for parent, item in verified.items()}
             fence()
             config = AppConfig.model_validate({k: unpack(v) for k, v in bundle.config.items()})
+            root = bundle.declaration()
+            workspace = Path(bundle.workspace)
+            images = tuple(map(Path, execution.images))
+            cache_paths = effective_cache_paths(root, workspace, config.cache.dir, bundle.cache_dir_override) if bounded else ()
             from shinobi.logsetup import setup_file_logging
 
             log_directory = directory / "logs" / name / str(invocation.attempt_id)
@@ -835,7 +841,7 @@ def execute(directory, operation, *, step=None, task=None):
             if operation == "validate":
                 ref = bundle.steps[step].declaration()
                 values, _ = _inputs(bundle, step, verified)
-                slices = validate_batch(ref, values, units, Path(bundle.workspace), dynamic=step in execution.plan.dynamic_scatter, images=tuple(map(Path, execution.images)))
+                slices = validate_batch(ref, values, units, workspace, dynamic=step in execution.plan.dynamic_scatter, images=images, cache_paths=cache_paths)
                 path = write_new(directory / "results" / str(invocation.attempt_id) / "scatter.json", ScatterBatch(count=len(slices), values=pack(values)))
                 batch_artifact = digest_file(path)
                 result = StepResult(invocation.logical_name, 0, _SchedulerObservation(), _SchedulerObservation())
@@ -878,10 +884,11 @@ def execute(directory, operation, *, step=None, task=None):
                     _result_precommit=precommit,
                     _bounded_scatter=bounded,
                     _allocation_fence=fence,
-                    _allocation_images=tuple(map(Path, execution.images)),
-                    _recipe_cache=bundle.declaration().cache,
-                    _recipe_cache_dir=bundle.declaration().cache_dir,
-                    _recipe_sandbox=bundle.declaration().sandbox,
+                    _allocation_images=images,
+                    _allocation_cache_paths=cache_paths,
+                    _recipe_cache=root.cache,
+                    _recipe_cache_dir=root.cache_dir,
+                    _recipe_sandbox=root.sandbox,
                     cache=bundle.cache_override,
                     cache_dir=bundle.cache_dir_override,
                     **values,
@@ -1090,7 +1097,7 @@ def main():
     execute(args.directory, args.operation, step=args.step, task=task)
 
 
-def _dispatch_unit(unit, scope, func, *, _bounded_scatter=False, _allocation_fence=None, _allocation_images=(), **kwargs):
+def _dispatch_unit(unit, scope, func, *, _bounded_scatter=False, _allocation_fence=None, _allocation_images=(), _allocation_cache_paths=(), **kwargs):
     from shinobi.ownership import partitioned_claim
 
     if _bounded_scatter:
@@ -1098,7 +1105,7 @@ def _dispatch_unit(unit, scope, func, *, _bounded_scatter=False, _allocation_fen
 
         if func is not None:
             raise BundleError(f"{unit.name}: bounded allocation scatter cannot wrap a Python callable")
-        kwargs["_allocation_guard"] = ScatterGuard(unit.accesses, _allocation_fence, _allocation_images)
+        kwargs["_allocation_guard"] = ScatterGuard(unit.accesses, _allocation_fence, _allocation_images, _allocation_cache_paths)
     with partitioned_claim(tuple((Path(path), writes) for path, writes in unit.accesses)):
         return _dispatch(scope, func, **kwargs)
 
@@ -1148,7 +1155,7 @@ def run_local_mixed(
     import heapq
     from shinobi.cache import resolve_input_keys
     from shinobi.dataset_access import scope_has_dataset_contract
-    from shinobi.offload._mixed_scatter import declared_image_paths, validate_batch
+    from shinobi.offload._mixed_scatter import declared_image_paths, effective_cache_paths, validate_batch
     from shinobi.results import StepResult
     from shinobi.snapshots import singleton_boundary_fields
     from shinobi.products import resolve_reference
@@ -1159,8 +1166,10 @@ def run_local_mixed(
     declared = recipe  # what a failed run's partial result belongs to, not the copy
     recipe = _local_code_identity(recipe)
     prepared = _prepare_inputs(recipe, inputs)
-    plan = plan_declared(recipe, prepared, Path.cwd(), config=config, cache_dir=cache_dir, backend=backend)
-    images = tuple(declared_image_paths(recipe, Path.cwd())) if plan.validated_scatter else ()
+    workspace = Path.cwd()
+    plan = plan_declared(recipe, prepared, workspace, config=config, cache_dir=cache_dir, backend=backend)
+    images = tuple(declared_image_paths(recipe, workspace)) if plan.validated_scatter else ()
+    cache_paths = effective_cache_paths(recipe, workspace, config.cache.dir, cache_dir) if plan.validated_scatter else ()
     budget = budget or Budget(config.execution.resources.resolve()[0])
     graph = build_graph(recipe)
     results = {}
@@ -1203,7 +1212,7 @@ def run_local_mixed(
                 try:
                     values = _resolve_wiring(ref, prepared, results)
                     if bounded:
-                        slices = validate_batch(ref, values, units, Path.cwd(), dynamic=index in plan.dynamic_scatter, images=images)
+                        slices = validate_batch(ref, values, units, workspace, dynamic=index in plan.dynamic_scatter, images=images, cache_paths=cache_paths)
                     else:
                         slices = _build_scatter_slices(ref, values) if ref.scatter else [values]
                 except Exception as exc:
@@ -1230,6 +1239,7 @@ def run_local_mixed(
                             _bounded_scatter=bounded,
                             _allocation_fence=refuse_if_stopped,
                             _allocation_images=images,
+                            _allocation_cache_paths=cache_paths,
                             _input_keys=keys,
                             _wired_fields=set(ref.wiring),
                             _boundary_fields=frozenset(field for field, source in ref.wiring.items() if isinstance(source, InputRef)) if boundary_wiring else frozenset(),

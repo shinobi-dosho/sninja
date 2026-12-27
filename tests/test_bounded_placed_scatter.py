@@ -40,7 +40,20 @@ parser.add_argument('--value')
 parser.add_argument('--prefix')
 parser.add_argument('--temp_dir')
 args = parser.parse_args()
-Path(args.prefix + '.txt').write_text(args.value)
+product = Path(args.prefix + '.txt')
+if args.value in {'link-file', 'link-tree', 'extra-link'}:
+    backing = Path(args.temp_dir).resolve() / 'payload'
+    backing.write_text('fixture')
+    if args.value == 'link-file':
+        product.symlink_to(backing)
+    elif args.value == 'link-tree':
+        product.mkdir()
+        (product / 'member').hardlink_to(backing)
+    else:
+        product.write_text(args.value)
+        Path(args.prefix + '.extra').symlink_to(backing)
+else:
+    product.write_text(args.value)
 if args.value == 'partial':
     raise SystemExit(5)
 """
@@ -51,7 +64,7 @@ class Inputs(BaseModel):
 
 
 class CabInputs(BaseModel):
-    value: Literal["a", "b", "partial"]
+    value: Literal["a", "b", "partial", "link-file", "link-tree", "extra-link"]
     prefix: str
     temp_dir: Path
     label: str | None = None
@@ -336,6 +349,60 @@ def test_path_wrangler_cannot_replace_a_declared_destination(bounded):
     recipe.steps[1].step.wranglers = {r"(?P<path>.+)": ["PARSE_OUTPUT:path:str"]}
     with pytest.raises(BundleError, match="path outputs from wranglers"):
         _freeze(bounded, ["a"])
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_declared_writes_cannot_overlap_another_effective_cache_directory(bounded, nested):
+    recipe, config, _, work = bounded
+    cache = str(work / "slot-0/tmp" / "other-cache")
+    discovery = recipe.steps[0]
+    if nested:
+        branch = Recipe(name="branch", inputs_model=Inputs, outputs_model=discovery.step.outputs_model)
+        cached_leaf = discovery.model_copy(update={"step": discovery.step.model_copy(update={"cache_dir": cache})})
+        branch.add_step("leaf", cached_leaf, items=branch.inputs.values)
+        branch.set_output("values", branch.outputs.leaf.values)
+        recipe.add_step("branch", branch, values=recipe.inputs.values)
+    else:
+        discovery.step.cache_dir = cache
+    with pytest.raises(BundleError, match="workflow metadata|cache directory"):
+        _freeze(bounded, ["a"])
+    with pytest.raises(BundleError, match="workflow metadata|cache directory"):
+        recipe(values=["a"], _config=config)
+    assert not (work / "slot-0").exists()
+
+
+@pytest.mark.parametrize("sandbox", [False, True])
+@pytest.mark.parametrize("value", ["link-file", "link-tree", "extra-link"])
+def test_link_bearing_products_are_not_published(bounded, sandbox, value):
+    from shinobi.cache import get_cache_manifest
+
+    recipe, config, _, work = bounded
+    if value == "extra-link":
+        recipe.steps[1].step.harvest = ["{prefix}.extra"]
+    with pytest.raises(BundleError, match="scatter product contains a (symlink|hard-linked file)"):
+        recipe(values=[value], _config=config, sandbox=sandbox)
+    if sandbox:
+        assert not (work / "slot-0/out.txt").exists()
+        assert not (work / "slot-0/out.extra").is_symlink()
+    assert get_cache_manifest(config.cache.dir).entry("bounded.write[0]") is None
+
+
+def test_products_are_rechecked_after_harvest_before_caching(bounded, monkeypatch):
+    from shinobi.cache import get_cache_manifest
+    from shinobi.steps import dispatch
+
+    recipe, config, _, work = bounded
+    harvest = dispatch.harvest_outputs
+
+    def linked_after_move(*args, **kwargs):
+        moved = harvest(*args, **kwargs)
+        (work / "slot-0/another-name").hardlink_to(work / "slot-0/out.txt")
+        return moved
+
+    monkeypatch.setattr(dispatch, "harvest_outputs", linked_after_move)
+    with pytest.raises(BundleError, match="scatter product contains a hard-linked file"):
+        recipe(values=["a"], _config=config, sandbox=True)
+    assert get_cache_manifest(config.cache.dir).entry("bounded.write[0]") is None
 
 
 def test_aliasing_rejected_before_submission(bounded):

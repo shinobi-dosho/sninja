@@ -534,17 +534,28 @@ export SHINOBI_BOUNDED_WSCLEAN_PARTITION=dev
 ```
 
 After Slurm finishes, set `FIRST` to the submission directory printed at
-launch and `COUNT` to the number of selected field IDs in the seed. Submit the
-same recipe again in the same workspace, preserving its cache settings. Set
-`REPLAY` to that submission directory after it finishes. Submit a third run
-with `--count 0` and set `ZERO` to its submission directory.
+launch and `COUNT` to the number of selected field IDs in the seed. Check and
+hash the first run before submitting the replay.
 
 ```sh
 /data/env/bin/python -m check_bounded_wsclean check --submission "$FIRST" \
   --ms "$SHINOBI_BOUNDED_WSCLEAN_MS" --baseline ms-before.json --count "$COUNT" > first.json
+```
+
+Submit the same recipe in the same workspace with the same cache settings.
+After it finishes, set `REPLAY` to its submission directory, then verify cache
+reuse and compare its FITS hashes with the first run.
+
+```sh
 /data/env/bin/python -m check_bounded_wsclean check --submission "$REPLAY" \
   --ms "$SHINOBI_BOUNDED_WSCLEAN_MS" --baseline ms-before.json --count "$COUNT" \
   --cached --previous first.json > replay.json
+```
+
+After the replay check succeeds, submit with `--count 0`. Set `ZERO` to its
+submission directory and check the inactive slots once Slurm finishes.
+
+```sh
 /data/env/bin/python -m check_bounded_wsclean check --submission "$ZERO" \
   --ms "$SHINOBI_BOUNDED_WSCLEAN_MS" --baseline ms-before.json --count 0 \
   --previous first.json > zero.json
@@ -555,3 +566,8 @@ family outputs, FITS validity, cache reuse, and preservation of scientific MS
 files. `table.lock` files are excluded from the MS comparison. The zero-active
 check verifies an empty gather while preserving prior FITS files. Retain the
 submission directories, scheduler accounting and the JSON evidence files.
+
+The 2026-12-27 Kudu qualification of `59ea6da` verified one active slot out
+of three on the initial run, one cached slot out of three on replay, and zero
+active slots out of three on the empty run. All 81 scientific MS files were
+unchanged. Evidence is in `/data/bounded-scatter-b1-vA0UxjWR/evidence/59ea6da`.

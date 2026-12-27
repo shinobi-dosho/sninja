@@ -29,6 +29,7 @@ from shinobi.steps.schema import (
     _path_access_contributors,
     _resolved_product_patterns,
     mutated_path_fields,
+    output_path_values,
     path_fields,
     path_input_modes,
     paths_overlap,
@@ -138,6 +139,23 @@ def declared_image_paths(scope, workspace):
             yield from declared_image_paths(step.step, workspace)
 
 
+def effective_cache_paths(recipe, workspace, default, override=None):
+    """Follow cache-directory inheritance across mixed units and their sub-DAGs."""
+
+    def visit(scope, inherited, call_override=None):
+        current = call_override or scope.cache_dir or inherited
+        yield workspace / current
+        if isinstance(scope, Recipe):
+            for step in scope.steps:
+                yield from visit(step.step, current)
+
+    root = override or recipe.cache_dir or default
+    paths = {workspace / root}
+    for step in recipe.steps:
+        paths.update(visit(step.step, root, override))
+    return tuple(sorted(paths))
+
+
 def overlaps_protected(path, protected):
     """Check both the named object and its resolved target."""
     return any(paths_overlap(path, item) or paths_overlap(path, item.resolve()) for item in protected)
@@ -241,7 +259,7 @@ def capacity_slices(ref, known):
     return [{**shared, **{name: items[i] for name, items in (slots | zipped).items()}} for i in range(count)], not lengths
 
 
-def validate_batch(ref, values, units, workspace, *, dynamic, images=()):
+def validate_batch(ref, values, units, workspace, *, dynamic, images=(), cache_paths=()):
     """Validate all active inputs and compare each physical footprint."""
     slices = _build_scatter_slices(ref, values)
     if (not dynamic and len(slices) != len(units)) or len(slices) > len(units):
@@ -249,7 +267,7 @@ def validate_batch(ref, values, units, workspace, *, dynamic, images=()):
     closure_cache = {}
     for unit, one in zip(units, slices):
         scope = ref.step.model_copy(update={"name": unit.name})
-        accesses = footprint(scope, one, workspace, closure_cache=closure_cache, images=images)
+        accesses = footprint(scope, one, workspace, closure_cache=closure_cache, images=images, metadata_paths=cache_paths)
         if accesses != unit.accesses:
             raise BundleError(f"{unit.name}: realized scatter footprint changed after planning")
     return slices
@@ -258,22 +276,43 @@ def validate_batch(ref, values, units, workspace, *, dynamic, images=()):
 class ScatterGuard:
     """Recheck one slot under its claim and fence reuse across write attempts."""
 
-    def __init__(self, accesses, fence, images=()):
+    def __init__(self, accesses, fence, images=(), cache_paths=()):
         self.accesses = accesses
         writes = {Path(path) for path, write in accesses if write}
         self.writes = tuple(sorted(path for path in writes if not writes.intersection(path.parents)))
         self.fence = fence
         self.images = images
+        self.cache_paths = cache_paths
         self.generations = output_generation_store(ownership_registry())
 
     def verify(self, scope, inputs):
         self.fence()
-        accesses = footprint(scope, inputs, Path.cwd(), images=self.images)
+        accesses = footprint(scope, inputs, Path.cwd(), images=self.images, metadata_paths=self.cache_paths)
         if accesses != self.accesses:
             raise BundleError(f"{scope.name}: scatter footprint changed under its ownership claim")
 
     def image_accesses(self):
         return image_accesses(self.images)
+
+    def validate_products(self, scope, outputs, prepared, workspace, *, sandbox=None, capture=None):
+        """Validate actual product names, including sandbox names before relocation."""
+        from shinobi.sandbox import _exclude_staged_read_targets, _harvest_matches, _relative_targets
+
+        destinations = {workspace / path for _, path, _ in output_path_values(scope, outputs)}
+        destinations.update(_harvest_matches(scope, prepared, workspace, absolute=True, relative=sandbox is None))
+        if sandbox is not None:
+            targets = _relative_targets(scope, outputs, prepared, sandbox)
+            _exclude_staged_read_targets(targets, capture, sandbox)
+            for relative in sorted(targets):
+                source = sandbox / relative
+                if source == sandbox or ".." in source.parts or not source.is_relative_to(sandbox):
+                    raise BundleError(f"{scope.name}: scatter harvest source escapes its sandbox: {source}")
+                _check_publication_path(scope.name, source)
+                destinations.add(workspace / relative)
+        for path in sorted(destinations):
+            if ".." in path.parts:
+                raise BundleError(f"{scope.name}: scatter product is outside its frozen writable footprint: {path}")
+            _check_publication_path(scope.name, path, allowed=self.writes, protected=(*self.cache_paths, *self.images))
 
     def _generation(self, data):
         overlaps = [(path, value) for path, value in sorted(data.items()) if any(paths_overlap(Path(path), write) for write in self.writes)]
@@ -297,3 +336,37 @@ class ScatterGuard:
             return self._generation(data)
 
         return self.generations.update(replace)
+
+
+def _check_publication_path(name, path, *, allowed=None, protected=()):
+    """Reject links and special files in a product, before it can be moved or recorded."""
+
+    def check(entry):
+        try:
+            info = entry.lstat()
+        except FileNotFoundError:
+            return None
+        if stat.S_ISLNK(info.st_mode):
+            raise BundleError(f"{name}: scatter product contains a symlink: {entry}")
+        if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+            raise BundleError(f"{name}: scatter product contains a hard-linked file: {entry}")
+        if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            raise BundleError(f"{name}: scatter product contains a special file: {entry}")
+        return info
+
+    def raise_unreadable(error):
+        raise BundleError(f"{name}: cannot inspect scatter product {path}: {error}") from error
+
+    for parent in reversed(path.parents):
+        check(parent)
+    info = check(path)
+    # No component can redirect the named path. Resolve nothing before
+    # rejecting links, and do not traverse a tree outside the claim.
+    if allowed is not None and not any(path.is_relative_to(root) for root in allowed):
+        raise BundleError(f"{name}: scatter product is outside its frozen writable footprint: {path}")
+    if overlaps_protected(path, protected):
+        raise BundleError(f"{name}: scatter product overlaps a cache directory or a container image: {path}")
+    if info is not None and stat.S_ISDIR(info.st_mode):
+        for parent, dirs, files in os.walk(path, onerror=raise_unreadable):
+            for item in (*dirs, *files):
+                check(Path(parent) / item)
