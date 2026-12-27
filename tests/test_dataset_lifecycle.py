@@ -1497,7 +1497,7 @@ def _without_casacore(monkeypatch) -> None:
     monkeypatch.setattr(shinobi.datasets, "_load_table_factory", missing)
 
 
-_NO_CASACORE = r"contained MSv2 mutation refused on the driver: python-casacore is unavailable; install stimela-ninja\[ms\]"
+_NO_CASACORE = r"contained MSv2 mutation refused on the driver: python-casacore is unavailable; install sninja\[ms\]"
 
 
 def test_strict_create_without_casacore_is_refused_before_the_tool_runs(tmp_path, monkeypatch):

@@ -1064,7 +1064,7 @@ def test_create_worker_without_casacore_refuses_before_the_tool_runs(monkeypatch
         )
         assert record.state == "failed" and record.dataset_lifecycle is not None
         assert record.dataset_lifecycle.outcome == "refused"
-        assert "'create': detached MSv2 write refused on the compute node: python-casacore is unavailable; install stimela-ninja[ms]" in record.dataset_lifecycle.reason
+        assert "'create': detached MSv2 write refused on the compute node: python-casacore is unavailable; install sninja[ms]" in record.dataset_lifecycle.reason
         assert not root.exists()
     finally:
         lease.release()

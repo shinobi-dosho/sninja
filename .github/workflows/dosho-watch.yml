@@ -17,10 +17,10 @@ jobs:
   watch:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out stimela-ninja
+      - name: Check out sninja
         uses: actions/checkout@v7
         with:
-          path: stimela-ninja
+          path: sninja
 
       - name: Clone dosho
         run: git clone --filter=blob:none https://github.com/shinobi-dosho/dosho dosho
@@ -33,4 +33,4 @@ jobs:
       - name: Build digest, run CI tests, open issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash stimela-ninja/.github/scripts/dosho-watch.sh
+        run: bash sninja/.github/scripts/dosho-watch.sh

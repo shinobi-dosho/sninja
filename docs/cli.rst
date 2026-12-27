@@ -1,12 +1,12 @@
 Command-line interface
 ======================
 
-The ``stimela-ninja`` command is the primary way to run cabs and recipes. It takes
+The ``sninja`` command is the primary way to run cabs and recipes. It takes
 global options followed by a subcommand:
 
 .. code-block:: console
 
-    $ stimela-ninja [--config FILE] [--backend NAME] [--log-file NAME] [--log-dir DIR] [--log-level LEVEL] COMMAND ...
+    $ sninja [--config FILE] [--backend NAME] [--log-file NAME] [--log-dir DIR] [--log-level LEVEL] COMMAND ...
 
 Global options
 --------------
@@ -17,7 +17,7 @@ Global options
 
 ``--backend NAME``
     Override the default backend for this invocation. The built-in default is
-    ``apptainer``. Use ``stimela-ninja --backend native run ...`` for host-installed
+    ``apptainer``. Use ``sninja --backend native run ...`` for host-installed
     tools or Python steps without a container image.
 
 ``--log-file NAME``
@@ -41,16 +41,16 @@ Commands that act on a cab or recipe take a **target** of the form
 to a ``Cab``, ``Recipe``, ``@shinobi.step``-decorated function, or explicit
 ``@shinobi.recipe_builder`` wrapper.
 
-``stimela-ninja run`` -- run a target
--------------------------------------
+``sninja run`` -- run a target
+------------------------------
 
 Runs a ``Cab``, ``Recipe``, step, or recipe builder. The target's own parameters become the
-command's options -- run ``stimela-ninja run TARGET --help`` to see them.
+command's options -- run ``sninja run TARGET --help`` to see them.
 
 .. code-block:: console
 
-    $ stimela-ninja run myrecipe.py:image --ms data.ms --prefix out
-    $ stimela-ninja run myrecipe.py:selfcal --ms data.ms
+    $ sninja run myrecipe.py:image --ms data.ms --prefix out
+    $ sninja run myrecipe.py:selfcal --ms data.ms
 
 YAML files given after the target supply the same inputs. They apply in order,
 then options typed on the command line override them; dicts merge key by key
@@ -58,7 +58,7 @@ and any other value is replaced:
 
 .. code-block:: console
 
-    $ stimela-ninja run myrecipe.py:selfcal base.yaml deep.yaml --niter 2000
+    $ sninja run myrecipe.py:selfcal base.yaml deep.yaml --niter 2000
 
 A file maps input names to plain values; nested groups use nested mappings,
 not their flattened option names. Unknown names and missing required inputs
@@ -74,7 +74,7 @@ Add ``--dryrun`` to render the execution graph without running anything:
 
 .. code-block:: console
 
-    $ stimela-ninja run myrecipe.py:selfcal --ms data.ms --dryrun
+    $ sninja run myrecipe.py:selfcal --ms data.ms --dryrun
           image
             │
             │
@@ -110,7 +110,7 @@ cannot be mistaken for ``sub``'s own ``a``.
 
 .. code-block:: console
 
-    $ stimela-ninja run tests/fixtures/sample_targets.py:nested --dryrun
+    $ sninja run tests/fixtures/sample_targets.py:nested --dryrun
                       make
                         │
             ┌───────────┴─────────┐
@@ -155,7 +155,7 @@ stays symbolic. Previews do not execute steps or evaluate default factories:
 
 .. code-block:: console
 
-    $ stimela-ninja run myrecipe.py:selfcal --ms data.ms --dryrun --dryrun-details
+    $ sninja run myrecipe.py:selfcal --ms data.ms --dryrun --dryrun-details
 
 A nested recipe is validated together with its parent, so a mis-wired
 sub-recipe fails the dry run rather than the real one. The same holds for a
@@ -173,7 +173,7 @@ inputs as a call, with long values abbreviated:
 
 .. code-block:: console
 
-    $ stimela-ninja run plain.py:greet --text hi --dryrun
+    $ sninja run plain.py:greet --text hi --dryrun
     plain.greet(text='hi')
 
 Unlike a recipe preview, a single-step dry run validates the inputs, so their
@@ -193,8 +193,8 @@ or ``AppConfig.cache.enabled`` -- these flags alone don't turn caching on).
 
 .. code-block:: console
 
-    $ stimela-ninja run myrecipe.py:selfcal --ms data.ms --cache-dir /scratch/cache
-    $ stimela-ninja run myrecipe.py:selfcal --ms data.ms --no-cache
+    $ sninja run myrecipe.py:selfcal --ms data.ms --cache-dir /scratch/cache
+    $ sninja run myrecipe.py:selfcal --ms data.ms --no-cache
 
 A step writing a strict ``MeasurementSetV2`` is the exception: it caches
 automatically, and ``--no-cache`` refuses that workflow instead. A step that
@@ -205,7 +205,7 @@ When the target has its own ``overwrite`` parameter, spell it
 
 .. code-block:: console
 
-    $ stimela-ninja run pipeline.py:sim --ms obs.ms --overwrite simulate
+    $ sninja run pipeline.py:sim --ms obs.ms --overwrite simulate
 
 By default, running cabs' stdout/stderr are echoed live as they run
 (native/container backends only). Add ``--quiet`` to restore the old
@@ -221,17 +221,17 @@ on and ``--no-provenance`` turns both off for the invocation, overriding
 
 .. code-block:: console
 
-    $ stimela-ninja run myrecipe.py:selfcal --ms data.ms --provenance
+    $ sninja run myrecipe.py:selfcal --ms data.ms --provenance
 
 .. _cli-remote:
 
 Add ``--remote user@host:/path`` to launch on a remote host instead of
 locally: the target file and its statically-discoverable cab deps are synced
-over, then the run happens detached -- track it with ``stimela-ninja runs`` and
-``stimela-ninja logs`` (below), check one handle with ``stimela-ninja status``, or stop it with
-``stimela-ninja cancel`` (:ref:`cli-cancel`).
+over, then the run happens detached -- track it with ``sninja runs`` and
+``sninja logs`` (below), check one handle with ``sninja status``, or stop it with
+``sninja cancel`` (:ref:`cli-cancel`).
 Explicit global ``--backend``, ``--log-file``, ``--log-dir`` and
-``--log-level`` options are forwarded to the remote ``stimela-ninja`` invocation;
+``--log-level`` options are forwarded to the remote ``sninja`` invocation;
 when they are absent, the remote host's own configuration applies. A global
 ``--config`` cannot be combined with ``--remote`` because it names a local
 file that is not synced; configure the remote host or use the portable global
@@ -264,14 +264,14 @@ What ``sync`` installs is decided in this order:
    different declarations of one environment.
 3. The nearest ``uv.lock``/``pyproject.toml`` above the target file, if there
    is one.
-4. Otherwise ``stimela-ninja`` at the version you are running -- which is the
-   launcher the remote needs for a ``stimela-ninja run``.
+4. Otherwise ``sninja`` at the version you are running -- which is the
+   launcher the remote needs for a ``sninja run``.
 
 .. code-block:: console
 
-    $ stimela-ninja run myrecipe.py:selfcal --remote user@cluster:/scratch/run1 --venv sync
-    $ stimela-ninja run myrecipe.py:selfcal --remote user@cluster:/scratch/run1 --venv sync --venv-package 'caracal==2.0.1'
-    $ stimela-ninja run myrecipe.py:selfcal --remote user@cluster:/scratch/run1 --venv sync --venv-lock ../uv.lock
+    $ sninja run myrecipe.py:selfcal --remote user@cluster:/scratch/run1 --venv sync
+    $ sninja run myrecipe.py:selfcal --remote user@cluster:/scratch/run1 --venv sync --venv-package 'caracal==2.0.1'
+    $ sninja run myrecipe.py:selfcal --remote user@cluster:/scratch/run1 --venv sync --venv-lock ../uv.lock
 
 Pin exact versions. ``env_id`` names the *spec*, not what it resolves to, so
 ``caracal>=2`` gives one directory that can hold different environments at
@@ -300,7 +300,7 @@ Four things worth knowing before relying on ``sync``:
 - **It needs network access on the host that provisions.** Compute nodes
   frequently have none. Provisioning once from a login node and using
   ``--venv use`` thereafter is the practical pattern.
-- **It does not need uv there.** If ``uv`` is missing, stimela-ninja installs one from
+- **It does not need uv there.** If ``uv`` is missing, sninja installs one from
   the same index the packages come from (``python3 -m venv`` then ``pip install
   uv``), inside the staging directory, and deletes it with the staging
   directory -- never by piping an installer script into a shell. Only a host
@@ -308,7 +308,7 @@ Four things worth knowing before relying on ``sync``:
   that means ``apt install python3-venv``.
 - **From a lock, the project itself is not installed** -- only its locked
   dependencies. That
-  is what ``stimela-ninja`` needs, and it keeps the environment from depending on a
+  is what ``sninja`` needs, and it keeps the environment from depending on a
   source tree that is not part of its identity. A repository whose own console
   script is the launcher does not get that script from a ``sync``.
 
@@ -321,11 +321,11 @@ for orchestration code the static cab-dep scan can't see:
 
 .. code-block:: console
 
-    $ stimela-ninja run myrecipe.py:selfcal --ms data.ms --remote user@cluster:/scratch/run1
-    $ stimela-ninja run myrecipe.py:selfcal --ms data.ms --remote user@cluster:/scratch/run1 --include extra_cabs.yml
+    $ sninja run myrecipe.py:selfcal --ms data.ms --remote user@cluster:/scratch/run1
+    $ sninja run myrecipe.py:selfcal --ms data.ms --remote user@cluster:/scratch/run1 --include extra_cabs.yml
 
 ``--provenance/--no-provenance``, ``--sandbox/--no-sandbox`` and ``--quiet``
-are forwarded to the remote ``stimela-ninja run``, since they mean the same thing
+are forwarded to the remote ``sninja run``, since they mean the same thing
 there as locally -- a detached run is precisely the one you can't re-inspect
 afterwards, so a missing manifest or an unsandboxed workdir would only be
 discovered after the fact. Only an explicit flag travels: local
@@ -337,8 +337,8 @@ own ``AppConfig``).
 
 .. _ninja-replay:
 
-``stimela-ninja replay`` -- reproduce a recorded run
-----------------------------------------------------
+``sninja replay`` -- reproduce a recorded run
+---------------------------------------------
 
 Re-runs a run recorded in a run manifest (a ``.run.json`` under
 ``AppConfig.provenance.dir``): the recipe/cab named by the manifest's
@@ -348,7 +348,7 @@ re-fed. See :doc:`concepts/provenance`.
 
 .. code-block:: console
 
-    $ stimela-ninja replay .shinobi/runs/selfcal.20260713T140750Z.9f1c2ab47d3e8650.run.json
+    $ sninja replay .shinobi/runs/selfcal.20260713T140750Z.9f1c2ab47d3e8650.run.json
 
 Replay is strict by default: a manifest with ``pinned: false`` is refused,
 because it cannot guarantee the same environment runs again. A manifest is
@@ -362,40 +362,40 @@ manifest recorded every step (see :ref:`failed-run-manifests`).
 
 ``--target 'path/to/file.py:name'`` overrides the recorded target -- required
 for manifests that don't record one, such as runs launched programmatically
-rather than via ``stimela-ninja run``. As with ``stimela-ninja run``, a target must be a
+rather than via ``sninja run``. As with ``sninja run``, a target must be a
 ``Cab``, ``Recipe``, ``@shinobi.step`` or ``@shinobi.pystep``; a bare
 ``Scope`` with no function is refused.
 
-The recorded backend is used by default; the global ``stimela-ninja --backend`` flag
+The recorded backend is used by default; the global ``sninja --backend`` flag
 overrides it (the escape hatch when the recorded backend doesn't exist on the
 replaying host). A replay itself always pins images and writes its own
 manifest, whatever the config says.
 
-``stimela-ninja cab`` -- inspect a cab schema by file
------------------------------------------------------
+``sninja cab`` -- inspect a cab schema by file
+----------------------------------------------
 
 Dumps a cab's resolved schema (as loaded from a scabha-dialect YAML file) as
 JSON:
 
 .. code-block:: console
 
-    $ stimela-ninja cab cabs.yml wsclean
+    $ sninja cab cabs.yml wsclean
 
-``stimela-ninja cabs`` -- look up installed cabs by name
---------------------------------------------------------
+``sninja cabs`` -- look up installed cabs by name
+-------------------------------------------------
 
 Looks up cabs by name across installed ``shinobi.cabs`` providers (e.g.
 ``dosho``), instead of pointing at a specific YAML file:
 
 .. code-block:: console
 
-    $ stimela-ninja cabs list
-    $ stimela-ninja cabs show wsclean
+    $ sninja cabs list
+    $ sninja cabs show wsclean
 
-``stimela-ninja download`` -- fetch cab definitions
----------------------------------------------------
+``sninja download`` -- fetch cab definitions
+--------------------------------------------
 
-Downloads cab definitions for use with the file-based ``stimela-ninja cab`` /
+Downloads cab definitions for use with the file-based ``sninja cab`` /
 cult-cargo loader. ``--cult-cargo`` downloads cab definitions from GitHub;
 ``--dest-dir`` sets the destination (default: ``.shinobi/cabs/cultcargo``);
 ``--version`` picks ``latest`` (highest ``v*`` tag), a tag, a branch, or a
@@ -403,19 +403,19 @@ commit SHA:
 
 .. code-block:: console
 
-    $ stimela-ninja download --cult-cargo
-    $ stimela-ninja download --cult-cargo --version v1.2.3 --dest-dir .shinobi/cabs/cultcargo
+    $ sninja download --cult-cargo
+    $ sninja download --cult-cargo --version v1.2.3 --dest-dir .shinobi/cabs/cultcargo
 
-``stimela-ninja compile`` -- offload a recipe
----------------------------------------------
+``sninja compile`` -- offload a recipe
+--------------------------------------
 
 Compiles a purely-declarative recipe into a cluster workflow and, with
 ``--submit``, hands it off and detaches. See :doc:`offloading`.
 
 .. code-block:: console
 
-    $ stimela-ninja compile myrecipe.py:pipe --target /scratch/made.ms --container-runtime none
-    $ stimela-ninja compile myrecipe.py:pipe --target /scratch/made.ms --submit
+    $ sninja compile myrecipe.py:pipe --target /scratch/made.ms --container-runtime none
+    $ sninja compile myrecipe.py:pipe --target /scratch/made.ms --submit
 
 Options: ``--engine`` (workflow engine, ``slurm`` in v1), ``--workdir``
 (working directory for compiled jobs), ``--container-runtime`` (runtime to wrap
@@ -433,27 +433,27 @@ noise-comparison example and current monitoring limits.
 
 ``--worker --submit`` stages an immutable worker submission and publishes a
 pointer to it at ``.shinobi/<workflow-id>/handle.json`` before the first
-``sbatch``, so ``stimela-ninja runs`` lists it (as ``wf:<first eight>``) even if the
+``sbatch``, so ``sninja runs`` lists it (as ``wf:<first eight>``) even if the
 submitting process dies part-way. The command ends with a ``track:`` line
-giving the ``stimela-ninja status wf:...`` to type.
+giving the ``sninja status wf:...`` to type.
 
 .. _ninja-clean:
 
-``stimela-ninja clean`` -- remove runtime artifacts
----------------------------------------------------
+``sninja clean`` -- remove runtime artifacts
+--------------------------------------------
 
 Removes shinobi's runtime artifacts: run manifests
 (``AppConfig.provenance.dir``), the step cache (``AppConfig.cache.dir``),
 leftover failed-step sandboxes (``AppConfig.sandbox.dir``), and detached-run
 launch dirs (every ``.shinobi/*/`` holding a ``handle.json``: the handle and
-job logs written by ``stimela-ninja compile --submit`` / ``stimela-ninja run --remote`` under
+job logs written by ``sninja compile --submit`` / ``sninja run --remote`` under
 ``.shinobi/<launch-id>/``, and older ``.shinobi/<recipe>/`` dirs).
 ``--dry-run`` previews without deleting.
 
 Run manifests, cache, and sandboxes are selected by default; narrow them with
 ``--no-runs``, ``--no-cache``, or ``--no-sandboxes``. Launch dirs are **off by
 default** and require ``--launches``: deleting one does not stop a detached
-job, but destroys ``stimela-ninja status``'s local record. ``--workdir DIR`` affects
+job, but destroys ``sninja status``'s local record. ``--workdir DIR`` affects
 only launch discovery; configured run/cache/sandbox paths are unchanged.
 Cleanup refuses any target that overlaps an existing legacy reusable state
 store, including under ``--force``. See :doc:`concepts/config` for how the path
@@ -464,42 +464,42 @@ skips, with a message, any launch dir that holds a staged submission record
 ``submission-claim.json``, ``launch.json`` or ``jobs/``) rather than delete it.
 A mixed or worker submission's pointer directory holds only its handle, so
 ``--launches`` removes the pointer -- the submission then drops out of
-``stimela-ninja runs`` -- but never the submission it points to, which stays readable
+``sninja runs`` -- but never the submission it points to, which stays readable
 by path.
 
 Cache cleanup resets the manifest and mutation journal while holding their
 exclusive transaction locks, removes snapshot payloads, and deliberately keeps
 the persistent lock inodes/directories. It refuses while mutation snapshots
 have unreconciled quarantined trees, because clearing the journal would orphan
-their only explanation. Run ``stimela-ninja cache check`` first, or use ``--force`` to
+their only explanation. Run ``sninja cache check`` first, or use ``--force`` to
 clear the cache and delete those trees deliberately. Do not run cleanup while a
 scientific-data mutation is active; M2 serializes metadata, not workspace data.
 
 .. code-block:: console
 
-    $ stimela-ninja clean                    # manifests + cache + failed sandboxes
-    $ stimela-ninja clean --no-cache         # manifests + failed sandboxes
-    $ stimela-ninja clean --dry-run          # preview every default target
-    $ stimela-ninja clean --launches         # defaults + launch dirs under cwd
-    $ stimela-ninja clean --no-runs --no-cache --no-sandboxes --launches \
+    $ sninja clean                    # manifests + cache + failed sandboxes
+    $ sninja clean --no-cache         # manifests + failed sandboxes
+    $ sninja clean --dry-run          # preview every default target
+    $ sninja clean --launches         # defaults + launch dirs under cwd
+    $ sninja clean --no-runs --no-cache --no-sandboxes --launches \
         --workdir /scratch/run1
 
-``stimela-ninja status`` -- check a detached run
-------------------------------------------------
+``sninja status`` -- check a detached run
+-----------------------------------------
 
 Reports a detached offloaded run's progress from the handle written by
-``stimela-ninja compile --submit`` or ``stimela-ninja run --remote``, querying the engine
+``sninja compile --submit`` or ``sninja run --remote``, querying the engine
 fresh (no persistent process). RUN is a handle file or launch directory, or
-a name or launch id as ``stimela-ninja runs`` lists it (see :ref:`run-handles` for
+a name or launch id as ``sninja runs`` lists it (see :ref:`run-handles` for
 how a reference resolves); ``--workdir`` looks for launches somewhere other
 than the current directory:
 
 .. code-block:: console
 
-    $ stimela-ninja status /scratch/.shinobi/0b7c2f1e-5d8a-4c1b-9e3f-2a6d4b8c1e07/handle.json
-    $ stimela-ninja status pipe          # the newest launch named pipe
-    $ stimela-ninja status 0b7c2f1e      # one launch, by id prefix
-    $ stimela-ninja status wf:9d41a7c3   # a mixed or worker submission
+    $ sninja status /scratch/.shinobi/0b7c2f1e-5d8a-4c1b-9e3f-2a6d4b8c1e07/handle.json
+    $ sninja status pipe          # the newest launch named pipe
+    $ sninja status 0b7c2f1e      # one launch, by id prefix
+    $ sninja status wf:9d41a7c3   # a mixed or worker submission
 
 What it prints depends on the route:
 
@@ -520,7 +520,7 @@ What it prints depends on the route:
   while a step command is, and otherwise ``UNKNOWN`` with each step's progress
   and the finalize command, to be run once the engine will start no more steps.
 
-``stimela-ninja status`` only observes: it never finalizes a submission, releases
+``sninja status`` only observes: it never finalizes a submission, releases
 workspace ownership or writes anything. A worker submission from before
 pointers existed is read by giving its submission directory (or its
 ``handle.json``) as RUN. Handle fields are validated before use: a malformed
@@ -529,10 +529,10 @@ the reason, without contacting a host or the scheduler.
 
 .. _cli-runs:
 
-``stimela-ninja runs`` -- list every detached run
--------------------------------------------------
+``sninja runs`` -- list every detached run
+------------------------------------------
 
-The plural form of ``stimela-ninja status``. Every launch writes its own handle to
+The plural form of ``sninja status``. Every launch writes its own handle to
 ``.shinobi/<launch-id>/handle.json``; this reads all of them, including
 handles written by older releases under ``.shinobi/<name>/``, and asks each
 engine what became of its run. That includes mixed and worker submissions,
@@ -540,7 +540,7 @@ through their pointers:
 
 .. code-block:: console
 
-    $ stimela-ninja runs
+    $ sninja runs
 
     ID        NAME              HOST      STATE           ELAPSED
     3f9a1c2e  myrecipe.selfcal  cluster   FINISHED (1)   00:03:02
@@ -551,7 +551,7 @@ through their pointers:
     4 launches, 1 running
 
 Every relaunch keeps its own row. ``ID`` is the first eight characters of the
-launch id, which ``stimela-ninja status`` and ``stimela-ninja logs`` accept; ``-`` marks a
+launch id, which ``sninja status`` and ``sninja logs`` accept; ``-`` marks a
 handle from before launch ids existed. A mixed or worker submission has no
 launch id and shows ``wf:`` and the start of its workflow id instead, which
 both commands accept as shown (``wf:`` matches workflow ids only) or without
@@ -564,7 +564,7 @@ Nothing is cached and nothing runs in the background: the states are
 reconstructed on every invocation, one round trip per launch, issued
 concurrently -- an ssh round trip for a ``--remote`` launch, and a local
 ``sacct``/``squeue`` query (one of each at most) for a Slurm one, so Slurm
-rows need ``stimela-ninja runs`` to be run where the scheduler commands work. A
+rows need ``sninja runs`` to be run where the scheduler commands work. A
 listing from a laptop that has been asleep for two days is as accurate as one
 issued a second after launch. A Slurm job that neither ``sacct`` nor
 ``squeue`` accounts for makes its row ``UNKNOWN``, never ``FINISHED``. A
@@ -582,20 +582,20 @@ current directory.
 
 .. _cli-logs:
 
-``stimela-ninja logs`` -- read a detached run's output
-------------------------------------------------------
+``sninja logs`` -- read a detached run's output
+-----------------------------------------------
 
-``stimela-ninja logs`` takes a name or launch id from ``stimela-ninja runs``, or a handle
+``sninja logs`` takes a name or launch id from ``sninja runs``, or a handle
 path, and reads the recorded log file from the run's host. A name follows its
 newest launch; an id prefix that matches several launches is refused with the
 candidates listed:
 
 .. code-block:: console
 
-    $ stimela-ninja logs myrecipe.selfcal --follow
+    $ sninja logs myrecipe.selfcal --follow
 
     myrecipe.selfcal · cluster   RUNNING   elapsed 00:14:32
-    /scratch/run1/stimela-ninja-run-1754500000-b41d07a9.log
+    /scratch/run1/sninja-run-1754500000-b41d07a9.log
     ────────────────────────────────────────────────────────
     [wsclean]  Iteration 4200, peak 0.031 Jy
     [cubical]  WARNING: 3 solutions flagged
@@ -614,7 +614,7 @@ following, so joining a run in progress gives you context rather than an
 empty screen.
 
 Mixed and worker submissions keep their logs on the shared filesystem under
-the submission directory, and ``stimela-ninja logs`` reads them there rather than over
+the submission directory, and ``sninja logs`` reads them there rather than over
 ssh, prefixing each line with the file it came from (``[write.out] ...``). A
 worker submission's files are exactly ``logs/<step>.out``/``.err`` for each
 planned step and ``logs/finalize.out``/``.err``; a mixed submission's are
@@ -625,22 +625,22 @@ state only once it has lasted about half a minute, and goes on for as long as
 the scheduler cannot be reached at all. A submission whose steps another
 engine runs has no logs there: each tool's output is in its step's record,
 ``attempts/<attempt-id>/final.json`` under the submission. A plain ``compile --submit`` workflow has no single log to follow
--- its output is per-job, under its launch directory -- so ``stimela-ninja logs``
-reports that rather than guessing. ``stimela-ninja runs`` still tracks it.
+-- its output is per-job, under its launch directory -- so ``sninja logs``
+reports that rather than guessing. ``sninja runs`` still tracks it.
 
 .. _cli-cancel:
 
-``stimela-ninja cancel`` -- stop a detached run
------------------------------------------------
+``sninja cancel`` -- stop a detached run
+----------------------------------------
 
-``stimela-ninja cancel`` stops a run launched with ``stimela-ninja run --remote``:
+``sninja cancel`` stops a run launched with ``sninja run --remote``:
 
 .. code-block:: console
 
-    $ stimela-ninja cancel b41d07a9
+    $ sninja cancel b41d07a9
     stopped myrecipe.selfcal (b41d07a9-5d8a-4c1b-9e3f-2a6d4b8c1e07) on cluster: exit 130
 
-It sends SIGTERM to the run on its host, so stimela-ninja there stops its steps and
+It sends SIGTERM to the run on its host, so sninja there stops its steps and
 releases the workspace as it does for Ctrl-C (see
 :ref:`interrupting-a-run`). The same remote command first verifies that the
 recorded process is that launch, and then has that process's own listener send
@@ -649,19 +649,19 @@ cannot verify the process, nothing is signalled.
 
 Jobs that its steps submitted through the blocking ``slurm`` backend are
 cancelled too. One that takes its time to end can keep the run from exiting for
-up to a minute, so allow for that with ``--wait``. A ``stimela-ninja`` on the host that
+up to a minute, so allow for that with ``--wait``. A ``sninja`` on the host that
 is older than this leaves such jobs running, and they need ``scancel``.
 
-Killing the pid that ``stimela-ninja run --remote`` prints does not stop the run. It is
+Killing the pid that ``sninja run --remote`` prints does not stop the run. It is
 the pid of a wrapper that ignores a plain ``kill`` so that it can record the
-run's exit status; use ``stimela-ninja cancel``. Such a ``kill`` still counts as a signal
-in the table below, so if the run later fails by itself ``stimela-ninja cancel`` warns
+run's exit status; use ``sninja cancel``. Such a ``kill`` still counts as a signal
+in the table below, so if the run later fails by itself ``sninja cancel`` warns
 that a step may still be running.
 
 RUN is a launch id, a prefix of one, a name or a handle path. A reference that
 could mean more than one launch is refused and the candidates listed,
-including a name several launches share, for which ``stimela-ninja status`` and
-``stimela-ninja logs`` take the newest. Give the full launch id, or add ``--latest``
+including a name several launches share, for which ``sninja status`` and
+``sninja logs`` take the newest. Give the full launch id, or add ``--latest``
 to cancel the newest launch of a shared name. A name that also spells the
 start of another launch's id is refused even with ``--latest``.
 
@@ -671,12 +671,12 @@ stop, which can be just before its listener sends the signal. A run with no
 exit status when the wait ends is reported as an error: it may still be
 stopping, or may have missed the signal, which happens if it arrives in the
 instant before the run starts, if the launcher ignores SIGTERM, or if the host's
-``stimela-ninja`` is older than this command and was just starting a step. A recipe that
+``sninja`` is older than this command and was just starting a step. A recipe that
 was still preparing a step when the signal came finishes the preparation before
 it stops, but does not start the step.
-Cancelling it again repeats the signal; if stimela-ninja is already stopping, it
+Cancelling it again repeats the signal; if sninja is already stopping, it
 then kills its steps without waiting out the SIGTERM grace period. Nothing
-is ever sent SIGKILL directly, because only the remote stimela-ninja can stop steps
+is ever sent SIGKILL directly, because only the remote sninja can stop steps
 running in sessions of their own.
 
 What it says and its own exit status depend on what became of the run:
@@ -685,7 +685,7 @@ What it says and its own exit status depend on what became of the run:
    :header-rows: 1
 
    * - The run
-     - ``stimela-ninja cancel``
+     - ``sninja cancel``
      - Exit
    * - exited 130 after a signal
      - says it stopped
@@ -697,7 +697,7 @@ What it says and its own exit status depend on what became of the run:
      - says it exited 0 after it was signalled
      - 0
    * - exited with anything else after a signal
-     - says a step may still be running; read ``stimela-ninja logs``
+     - says a step may still be running; read ``sninja logs``
      - 1
    * - finished without being signalled, with any exit status
      - says so; nothing is signalled
@@ -721,45 +721,45 @@ An exit status counts only if it names this launch and the run's process has
 exited. If the exit file holds anything else, or holds a status although the
 run's process is still going, the command says so and exits 1.
 
-130 is an interrupted ``stimela-ninja run``, even one still importing its target; 143
-is one cancelled before stimela-ninja had started, or a launcher that does not handle
-SIGTERM, whose own steps may then still be running. A ``stimela-ninja`` on the host
+130 is an interrupted ``sninja run``, even one still importing its target; 143
+is one cancelled before sninja had started, or a launcher that does not handle
+SIGTERM, whose own steps may then still be running. A ``sninja`` on the host
 that is older than this command can also exit 130 with a container still
 running, or with a process that a step's tool started still running after the
 tool exited, so check the container runtime and process list there if that
 matters. If the host gives no usable answer, for example because the connection
 was lost while waiting, the run may or may not have been signalled: the command
-says so and exits 1, and ``stimela-ninja status`` shows what became of it. The same is
-true if you interrupt ``stimela-ninja cancel`` itself while it waits, which exits 130
+says so and exits 1, and ``sninja status`` shows what became of it. The same is
+true if you interrupt ``sninja cancel`` itself while it waits, which exits 130
 and does not undo the cancel. A usage error exits 2.
 
-``stimela-ninja status`` and ``stimela-ninja runs`` have no state for a cancelled run: it shows
+``sninja status`` and ``sninja runs`` have no state for a cancelled run: it shows
 as ``RUNNING`` until it has stopped and as ``FINISHED (exit 130)`` afterwards.
 
-A launch from before ``stimela-ninja cancel`` existed cannot be verified and is
+A launch from before ``sninja cancel`` existed cannot be verified and is
 refused; stop it on the host yourself. So is a copied or moved handle, and a
 run launched so recently that it is still starting, for which trying again is
 enough. Slurm launches, including mixed and worker submissions, are refused
 too: use ``scancel``. The host needs a Linux ``/proc``.
 
-``stimela-ninja version`` -- print the version
-----------------------------------------------
+``sninja version`` -- print the version
+---------------------------------------
 
 .. code-block:: console
 
-    $ stimela-ninja version
+    $ sninja version
 
 Recipe construction targets
 ---------------------------
 
-``stimela-ninja run`` and ``stimela-ninja compile`` accept explicit ``@recipe_builder`` targets:
+``sninja run`` and ``sninja compile`` accept explicit ``@recipe_builder`` targets:
 
 .. code-block:: console
 
-    $ stimela-ninja --config execution.yaml run pipeline.py:recipe settings.yaml
-    $ stimela-ninja run pipeline.py:recipe --help
-    $ stimela-ninja run pipeline.py:recipe settings.yaml --nchan 8 --dryrun
-    $ stimela-ninja compile pipeline.py:recipe settings.yaml
+    $ sninja --config execution.yaml run pipeline.py:recipe settings.yaml
+    $ sninja run pipeline.py:recipe --help
+    $ sninja run pipeline.py:recipe settings.yaml --nchan 8 --dryrun
+    $ sninja compile pipeline.py:recipe settings.yaml
 
 Builder inputs come from input files and options exactly as for any target.
 Target help inspects the builder input schema without invoking the body or

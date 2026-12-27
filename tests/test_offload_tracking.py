@@ -127,14 +127,15 @@ def test_discover_on_an_empty_workspace_is_empty_not_an_error(tmp_path):
 
 
 def test_launched_at_prefers_the_recorded_field(tmp_path):
-    _write_handle(tmp_path, "r", {**_SSH_HANDLE, "launched_at": 12345, "log_file": "stimela-ninja-run-99999.log"})
+    _write_handle(tmp_path, "r", {**_SSH_HANDLE, "launched_at": 12345, "log_file": "sninja-run-99999.log"})
     assert discover(tmp_path)[0].launched_at == 12345
 
 
 @pytest.mark.parametrize(
     "log_file",
     [
-        "stimela-ninja-run-1700000000.log",
+        "sninja-run-1700000000.log",
+        "sninja-run-1700000000-0123abcd.log",
         "stimela-ninja-run-1700000000-0123abcd.log",
         "ninja-run-1700000000.log",
         "ninja-run-1700000000-0123abcd.log",

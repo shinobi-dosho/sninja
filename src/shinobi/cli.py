@@ -43,7 +43,7 @@ from shinobi.steps.dispatch import _dispatch, _prepare_step_preview
 from shinobi.steps.schema import Cab, Recipe, Scope, StepRef, paths_overlap
 
 
-@click.group(name="stimela-ninja")
+@click.group(name="sninja")
 @click.option("--config", "config_file", default=None, help="Path to a config file.")
 @click.option("--backend", "backend", default=None, help="Override the default backend.")
 @click.option("--log-file", "log_file", default=None, help="Log filename, created under the log directory. Overrides AppConfig.log.file.")
@@ -64,7 +64,7 @@ def main(
     log_dir: str | None,
     log_level: str | None,
 ) -> None:
-    """stimela-ninja -- the shinobi (Stimela Ninja) CLI."""
+    """sninja -- the shinobi (Stimela Ninja) CLI."""
     overrides: dict = {}
     if backend:
         # Checked here, at the door, because an unrecognised name does not
@@ -304,7 +304,7 @@ def _construct_builder(builder, input_files, overrides):
 
 
 def _forwarded_run_flags(*, quiet: bool, provenance: bool | None, sandbox: bool | None) -> list[str]:
-    """Reconstruct the argv form of the `stimela-ninja run` options that mean the
+    """Reconstruct the argv form of the `sninja run` options that mean the
     same thing on the remote host as they do locally.
 
     They have to be rebuilt rather than read off `ctx.args`: click consumes
@@ -366,7 +366,7 @@ def _venv_source(venv_lock: str | None, venv_packages: tuple[str, ...], pyfile: 
     The fallback differs by mode, and that asymmetry is the point:
 
     - **`sync`** with nothing named and no lock nearby falls back to
-      `stimela-ninja==<this version>`. In `stimela-ninja run --remote` stimela-ninja *is* the
+      `sninja==<this version>`. In `sninja run --remote` sninja *is* the
       launcher, so this is the one package the remote demonstrably needs, and
       the version is a fact this process knows rather than a guess. It is a
       version number resolved fresh by the remote's uv, not a copy of
@@ -406,7 +406,7 @@ def _run_remote(
     add_venv: bool | None,
     include_paths: tuple[str, ...],
 ) -> None:
-    """`stimela-ninja run TARGET --remote user@host:/path`: sync TARGET's file plus
+    """`sninja run TARGET --remote user@host:/path`: sync TARGET's file plus
     its statically-discoverable cab deps to the remote host and launch it
     there, detached. Deliberately skips `_resolve_target` (which would exec
     the module locally) -- the whole point is running on a host that may
@@ -504,18 +504,18 @@ def _run_remote(
         # Invariant 7: a `sync` that cannot provision fails the launch. As a
         # ClickException rather than a traceback -- every one of these is a
         # condition on the remote host with something for the operator to do
-        # about it, not a bug in stimela-ninja.
+        # about it, not a bug in sninja.
         raise click.ClickException(str(exc)) from None
     for note in resolved.notes:
         click.echo(f"venv: {note}", err=True)
 
     remote_target = f"{pyfile.relative_to(base_dir)}:{attr}"
-    # `stimela-ninja run`'s own flags first, then `ctx.args` (the target's derived
+    # `sninja run`'s own flags first, then `ctx.args` (the target's derived
     # parameters). Order is what keeps them separable: a target parameter
     # taking a value can't swallow a trailing `--sandbox` if the flags never
     # trail it.
     run_argv = ["--static-target-only", *_forwarded_run_flags(quiet=quiet, provenance=provenance, sandbox=sandbox), *ctx.args]
-    launcher = ["stimela-ninja", *ctx.meta.get("remote_group_flags", ()), "run"]
+    launcher = ["sninja", *ctx.meta.get("remote_group_flags", ()), "run"]
     handle = launch_remote(remote_spec, remote_target, run_argv, venv=venv_mode, venv_path=resolved.path, launcher=launcher)
 
     from shinobi.offload.tracking import publish_handle
@@ -530,13 +530,13 @@ def _run_remote(
     short_id = handle.launch_id[:8]
     click.echo(f"launched on {remote_spec.host} (detached, pid={handle.pid}, id={short_id})")
     click.echo(f"  handle: {handle_path}")
-    click.echo(f"  watch:  stimela-ninja logs {short_id} --follow")
-    click.echo(f"  stop:   stimela-ninja cancel {short_id}")
-    click.echo("  list:   stimela-ninja runs")
+    click.echo(f"  watch:  sninja logs {short_id} --follow")
+    click.echo(f"  stop:   sninja cancel {short_id}")
+    click.echo("  list:   sninja runs")
 
 
 def _exit_interrupted(ctx: click.Context, message: str, exc: BaseException) -> NoReturn:
-    """End an interrupted `stimela-ninja run`: exit 130 with `message`, or exit 1 if
+    """End an interrupted `sninja run`: exit 130 with `message`, or exit 1 if
     anything could not be stopped.
 
     The two must stay distinct: exit 1 is a failure the user has to act on,
@@ -556,7 +556,7 @@ def _exit_interrupted(ctx: click.Context, message: str, exc: BaseException) -> N
 
 
 def _exits_130_when_interrupted(command):
-    """Make an interrupt anywhere in `stimela-ninja run` exit 130, not only one during
+    """Make an interrupt anywhere in `sninja run` exit 130, not only one during
     dispatch: click turns one it sees itself into `Aborted!` and exit 1.
     """
 
@@ -633,7 +633,7 @@ def _exits_130_when_interrupted(command):
     "--remote",
     "remote",
     default=None,
-    help="Launch on a remote host instead of locally: 'user@host:/path'. Syncs the target file and its statically-discoverable cab deps, then runs detached -- see `stimela-ninja status`. Explicit --backend/--log-* and --provenance/--sandbox/--quiet options are forwarded; --config, --dryrun, and --cache-dir/--no-cache are refused.",
+    help="Launch on a remote host instead of locally: 'user@host:/path'. Syncs the target file and its statically-discoverable cab deps, then runs detached -- see `sninja status`. Explicit --backend/--log-* and --provenance/--sandbox/--quiet options are forwarded; --config, --dryrun, and --cache-dir/--no-cache are refused.",
 )
 @click.option(
     "--venv",
@@ -654,7 +654,7 @@ def _exits_130_when_interrupted(command):
     "venv_packages",
     multiple=True,
     default=(),
-    help="With --venv sync/use, a package to provision the remote environment with, e.g. 'caracal==2.0.1'. Repeatable. For the common case of no repository and no lockfile; defaults to the running stimela-ninja's own version. Mutually exclusive with --venv-lock.",
+    help="With --venv sync/use, a package to provision the remote environment with, e.g. 'caracal==2.0.1'. Repeatable. For the common case of no repository and no lockfile; defaults to the running sninja's own version. Mutually exclusive with --venv-lock.",
 )
 @click.option(
     # Kept for one release as the deprecated spelling of `--venv use/off`.
@@ -711,7 +711,7 @@ def run(
     or 'pkg.mod:name').
 
     [OPTIONS] are derived from the target's own parameters -- run
-    `stimela-ninja run TARGET --help` to see them. YAML files after TARGET supply
+    `sninja run TARGET --help` to see them. YAML files after TARGET supply
     the same inputs, in order, under any options typed.
     """
     if target in ("-h", "--help"):
@@ -880,7 +880,7 @@ def run(
     default=None,
     help="Override the target recorded in the manifest ('path/to/file.py:name' or "
     "'pkg.mod:name'); required for manifests that don't record one (older manifests, "
-    "or runs launched programmatically rather than via `stimela-ninja run`).",
+    "or runs launched programmatically rather than via `sninja run`).",
 )
 @click.option(
     "--allow-unpinned",
@@ -894,7 +894,7 @@ def replay(ctx: click.Context, run_manifest: str, target_override: str | None, a
     manifest), forcing every containerized step to the exact image digest
     that originally ran and re-feeding the recorded inputs.
 
-    Uses the manifest's recorded backend by default; the global `stimela-ninja
+    Uses the manifest's recorded backend by default; the global `sninja
     --backend` flag overrides it. The replay itself pins images and writes
     its own manifest, whatever the config says.
     """
@@ -999,7 +999,7 @@ def _submission_record_in(directory: Path) -> Path | None:
     help=(
         "Remove detached-run launch dirs (.shinobi/<launch>/, holding handle.json "
         "and Slurm job logs). Off by default: unlike runs/cache, deleting one can "
-        "destroy `stimela-ninja status`'s only local record of a still-running detached job."
+        "destroy `sninja status`'s only local record of a still-running detached job."
     ),
 )
 @click.option(
@@ -1026,7 +1026,7 @@ def clean(ctx: click.Context, runs: bool, cache: bool, sandboxes: bool, launches
     active config (AppConfig.provenance.dir, AppConfig.cache.dir, and
     AppConfig.sandbox.dir) and are selected by default. Cache transaction
     lock inodes are retained; the other targets are removed. Launch dirs
-    (.shinobi/<launch>/, written by `stimela-ninja compile --submit` / `stimela-ninja run
+    (.shinobi/<launch>/, written by `sninja compile --submit` / `sninja run
     --remote`) are opt-in via --launches. Use --dry-run to preview.
     """
     config = ctx.obj or AppConfig.load()
@@ -1066,7 +1066,7 @@ def clean(ctx: click.Context, runs: bool, cache: bool, sandboxes: bool, launches
         # ever explain them.
         listing = "\n  ".join(str(path) for path in pending)
         raise click.ClickException(
-            f"refusing to clear the step cache while quarantined trees are outstanding -- clearing the journal would leave these unexplained:\n  {listing}\nRun 'stimela-ninja cache check' to see why, or pass --force to remove them too."
+            f"refusing to clear the step cache while quarantined trees are outstanding -- clearing the journal would leave these unexplained:\n  {listing}\nRun 'sninja cache check' to see why, or pass --force to remove them too."
         )
 
     state_root = config._legacy_state_root_for_cleanup()
@@ -1183,7 +1183,7 @@ def cache_check(ctx: click.Context) -> None:
     labels = {
         "unreconciled": "interrupted steps (a run died here; the next run restores before re-running)",
         "off_tip": "paths whose content is not vouched for",
-        "orphan_trash": "orphaned quarantined trees (no marker explains these; 'stimela-ninja clean --cache --force' removes them)",
+        "orphan_trash": "orphaned quarantined trees (no marker explains these; 'sninja clean --cache --force' removes them)",
         "disagreements": "journal/manifest disagreements",
         "missing_snapshots": "generations with no snapshot (a space preflight refused them)",
         "unprotected": "paths written by something this journal cannot name (rollback is refused past these points)",
@@ -1210,7 +1210,7 @@ def cache_invalidate(ctx: click.Context, step_path: str) -> None:
     """Forget a step's cached result and roll its snapshots back.
 
     STEP_PATH is the dotted path the cache records a step under
-    (`<recipe>.<step>`, as shown by `stimela-ninja cache check`).
+    (`<recipe>.<step>`, as shown by `sninja cache check`).
 
     This removes more than the manifest entry, and it has to. A step that
     exits zero while writing garbage gets that garbage snapshotted under a
@@ -1247,7 +1247,7 @@ def cache_evict(ctx: click.Context, target: int, dry_run: bool) -> None:
 
     config = ctx.obj or AppConfig.load()
     if dry_run:
-        click.echo("evict --dry-run is not supported yet; run 'stimela-ninja cache check' to see chain state first")
+        click.echo("evict --dry-run is not supported yet; run 'sninja cache check' to see chain state first")
         return
     removed = evict(config.cache.dir, target)
     if not removed:
@@ -1343,7 +1343,7 @@ def compile_recipe(
 
     The legacy flat argv compiler rejects non-path data flow and MUTABLE
     non-path inputs. It derives ordering for steps that rewrite shared paths.
-    [OPTIONS] carry the recipe's own inputs; run `stimela-ninja compile TARGET --help`
+    [OPTIONS] carry the recipe's own inputs; run `sninja compile TARGET --help`
     to see them. YAML files after TARGET supply the same inputs, in order,
     under any options typed.
     """
@@ -1450,7 +1450,7 @@ def compile_recipe(
                 click.echo(f"  {name}: {job_id}")
             if launched.finalizer_job:
                 click.echo(f"  finalize: {launched.finalizer_job}")
-            track = f"stimela-ninja status wf:{workflow.submission_dir.name[:8]}"
+            track = f"sninja status wf:{workflow.submission_dir.name[:8]}"
             if workspace != Path.cwd().resolve():
                 track += f" --workdir {shlex.quote(str(workspace))}"
             click.echo(f"track: {track}")
@@ -1556,7 +1556,7 @@ def _resolve_run(run: str, workdir: str | None, *, unique: bool = False, latest:
         if Path(run).exists():
             # A path that exists but holds no usable handle, not a missing name.
             raise click.ClickException(f"cannot read handle {run!r}: {exc}") from None
-        raise click.ClickException(f"no launch named {run!r}; `stimela-ninja runs` lists what this workspace has launched") from None
+        raise click.ClickException(f"no launch named {run!r}; `sninja runs` lists what this workspace has launched") from None
     except (OSError, json.JSONDecodeError) as exc:
         raise click.ClickException(f"cannot read handle {run!r}: {exc}") from None
 
@@ -1568,8 +1568,8 @@ def show_status(handle_file: str, workdir: str | None) -> None:
     """Report a detached offloaded run's progress, by querying the engine
     fresh -- no persistent process.
 
-    RUN is the path of a handle file (written by `stimela-ninja compile --submit`
-    or `stimela-ninja run --remote`), or a name or launch id from `stimela-ninja runs`;
+    RUN is the path of a handle file (written by `sninja compile --submit`
+    or `sninja run --remote`), or a name or launch id from `sninja runs`;
     a name means its newest launch. A worker submission is FINISHED only
     once its finalization is published; until then an UNKNOWN state says
     what is missing.
@@ -1587,7 +1587,7 @@ def show_status(handle_file: str, workdir: str | None) -> None:
         raise click.ClickException(f"cannot read handle {handle_file!r}: not a JSON object")
     engine = data.get("engine")
     # An unreachable host is a condition on the operator's network, not a
-    # bug in stimela-ninja, and a traceback is the wrong way to say so.
+    # bug in sninja, and a traceback is the wrong way to say so.
     try:
         if engine == "slurm" and data.get("mixed"):
             from shinobi.offload.mixed import mixed_status
@@ -1628,15 +1628,15 @@ def show_status(handle_file: str, workdir: str | None) -> None:
 @click.option("--workdir", "workdir", default=None, help="Directory to look for launch dirs under (default: cwd).")
 @click.pass_context
 def cancel_run(ctx: click.Context, run: str, latest: bool, wait: int, workdir: str | None) -> None:
-    """Stop a detached `stimela-ninja run --remote` launch.
+    """Stop a detached `sninja run --remote` launch.
 
-    RUN is a name or launch id from `stimela-ninja runs`, or a path to a handle
+    RUN is a name or launch id from `sninja runs`, or a path to a handle
     file. A reference that could mean more than one launch is refused and the
     candidates listed.
 
     The run's process is verified on its host and then sent SIGTERM, which
-    makes stimela-ninja stop its steps and exit, as Ctrl-C does. Cancelling again
-    while it is still stopping skips the steps' SIGTERM grace period; stimela-ninja
+    makes sninja stop its steps and exit, as Ctrl-C does. Cancelling again
+    while it is still stopping skips the steps' SIGTERM grace period; sninja
     still waits briefly to confirm that each step it then kills has stopped.
 
     Exits 0 if the run stopped, had already finished, or was asked to stop with
@@ -1660,7 +1660,7 @@ def cancel_run(ctx: click.Context, run: str, latest: bool, wait: int, workdir: s
     except ShinobiError as exc:
         raise click.ClickException(_printable(exc)) from None
     except KeyboardInterrupt:
-        click.echo(f"interrupted while cancelling {what}; the run may or may not have been signalled. Check it with `stimela-ninja status {same}`", err=True)
+        click.echo(f"interrupted while cancelling {what}; the run may or may not have been signalled. Check it with `sninja status {same}`", err=True)
         ctx.exit(130)
 
     if result.outcome == FINISHED:
@@ -1669,20 +1669,20 @@ def cancel_run(ctx: click.Context, run: str, latest: bool, wait: int, workdir: s
         if wait:
             raise click.ClickException(
                 f"asked {what} to stop, but it had recorded no exit status after {wait} s: it may still be stopping, or may have missed the signal. "
-                f"Check `stimela-ninja status {same}`. Cancelling again repeats the signal; if stimela-ninja is already stopping, it then kills its steps without waiting out the SIGTERM grace period"
+                f"Check `sninja status {same}`. Cancelling again repeats the signal; if sninja is already stopping, it then kills its steps without waiting out the SIGTERM grace period"
             )
         click.echo(f"asked {what} to stop; not waiting for it")
     elif result.exit_code == 130:
         click.echo(f"stopped {what}: exit 130")
     elif result.exit_code == 143:
         click.echo(
-            f"stopped {what}: exit 143. Either stimela-ninja had not started yet, or its launcher does not handle SIGTERM and may have left steps running; `stimela-ninja logs {same}` shows how far it got"
+            f"stopped {what}: exit 143. Either sninja had not started yet, or its launcher does not handle SIGTERM and may have left steps running; `sninja logs {same}` shows how far it got"
         )
     elif result.exit_code == 0:
         click.echo(f"{what} exited 0 after it was signalled")
     else:
         raise click.ClickException(
-            f"{what} ended with exit {result.exit_code} after it was signalled, not as an interrupted run does; a step may still be running. Read `stimela-ninja logs {same}`"
+            f"{what} ended with exit {result.exit_code} after it was signalled, not as an interrupted run does; a step may still be running. Read `sninja logs {same}`"
         )
 
 
@@ -1733,11 +1733,11 @@ def show_runs(workdir: str | None, as_json: bool, no_probe: bool) -> None:
     """List the offloaded runs this workspace has launched, with live state.
 
     Reads every `.shinobi/*/handle.json` -- the same handles
-    `stimela-ninja status` takes one at a time and `stimela-ninja clean --launches`
+    `sninja status` takes one at a time and `sninja clean --launches`
     removes -- and asks each engine what became of its run. Every relaunch
     is its own row; ID is the launch id's first eight characters, or for a
     mixed or worker submission `wf:` and its workflow id's, either of which (without
-    `wf:`) `stimela-ninja status` and `stimela-ninja logs` accept. Nothing is cached: a
+    `wf:`) `sninja status` and `sninja logs` accept. Nothing is cached: a
     listing is as current as the moment you ask for it.
     """
     from rich.console import Console
@@ -1802,7 +1802,7 @@ def show_runs(workdir: str | None, as_json: bool, no_probe: bool) -> None:
 @click.option("--workdir", "workdir", default=None, help="Directory to look for launch dirs under (default: cwd).")
 def show_logs(run: str, follow: bool, lines: int, workdir: str | None) -> None:
     """Show an offloaded run's log. RUN is a name or launch id from
-    `stimela-ninja runs` (a name means its newest launch), or a path to a handle
+    `sninja runs` (a name means its newest launch), or a path to a handle
     file.
 
     Replaces the `ssh <host> tail -f <path>` line a `--remote` launch
@@ -1841,7 +1841,7 @@ def show_logs(run: str, follow: bool, lines: int, workdir: str | None) -> None:
         if state.state == FINISHED:
             console.print("[dim]run has already finished; showing the tail of its log[/dim]")
         else:
-            console.print("[dim]the run's state is unknown (`stimela-ninja status` says why); showing the tail of its log[/dim]")
+            console.print("[dim]the run's state is unknown (`sninja status` says why); showing the tail of its log[/dim]")
 
     stop = threading.Event()
 
@@ -1914,10 +1914,10 @@ def download(cult_cargo: bool, dest_dir: str, version: str) -> None:
       --cult-cargo: Download from caracal-pipeline/cult-cargo on GitHub
 
     Examples:
-      stimela-ninja download --cult-cargo                    # Download latest stable (v0.2.1)
-      stimela-ninja download --cult-cargo --version master   # Download from master branch
-      stimela-ninja download --cult-cargo --version v0.2.0   # Download specific tag
-      stimela-ninja download --cult-cargo --dest-dir ./my-cabs  # Custom destination
+      sninja download --cult-cargo                    # Download latest stable (v0.2.1)
+      sninja download --cult-cargo --version master   # Download from master branch
+      sninja download --cult-cargo --version v0.2.0   # Download specific tag
+      sninja download --cult-cargo --dest-dir ./my-cabs  # Custom destination
     """
     if not cult_cargo:
         raise click.ClickException("No source specified. Use --cult-cargo to download cult-cargo cabs.")
@@ -1939,4 +1939,4 @@ def download(cult_cargo: bool, dest_dir: str, version: str) -> None:
 
 
 if __name__ == "__main__":
-    main(prog_name="stimela-ninja")
+    main(prog_name="sninja")

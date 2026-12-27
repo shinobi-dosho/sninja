@@ -443,7 +443,7 @@ def _load_table_factory() -> Any:
     return table
 
 
-_INSPECTOR_UNAVAILABLE = "python-casacore is unavailable; install stimela-ninja[ms]"
+_INSPECTOR_UNAVAILABLE = "python-casacore is unavailable; install sninja[ms]"
 
 
 def _table_factory_or_problem() -> tuple[Any, str | None]:

@@ -1,13 +1,13 @@
-# Contributing to stimela-ninja
+# Contributing to sninja
 
-Thanks for your interest in contributing! **stimela-ninja** (import name
-`shinobi`, CLI `stimela-ninja`) is a simple but flexible framework for reproducible
+Thanks for your interest in contributing! **sninja** (import name
+`shinobi`, CLI `sninja`) is a simple but flexible framework for reproducible
 radio-astronomy pipelines. It's early-beta software, so the most
 valuable contributions right now are bug reports, focused fixes, tests,
 documentation, and feedback on the design.
 
 By participating you agree to abide by our
-[Code of Conduct](https://github.com/shinobi-dosho/stimela-ninja/blob/main/CODE_OF_CONDUCT.md).
+[Code of Conduct](https://github.com/shinobi-dosho/sninja/blob/main/CODE_OF_CONDUCT.md).
 
 ## Scope and philosophy
 
@@ -28,13 +28,13 @@ Pydantic models are authoritative for inputs, outputs and configuration, and
 `pydantic-settings` handles configuration precedence; do not introduce another
 validation or configuration stack.
 
-For background, see the [recipe guide](https://stimela-ninja.readthedocs.io/en/latest/concepts/recipes.html)
-and [cab ownership contract](https://stimela-ninja.readthedocs.io/en/latest/design_cab_boundary.html).
+For background, see the [recipe guide](https://sninja.readthedocs.io/en/latest/concepts/recipes.html)
+and [cab ownership contract](https://sninja.readthedocs.io/en/latest/design_cab_boundary.html).
 If you're considering a larger change, open an issue to discuss it first.
 
 ## Ways to contribute
 
-- **Report bugs** and request features via [issues](https://github.com/shinobi-dosho/stimela-ninja/issues).
+- **Report bugs** and request features via [issues](https://github.com/shinobi-dosho/sninja/issues).
 - **Improve documentation** under `docs/` or the docstrings that feed the API
   reference.
 - **Submit code** — bug fixes, new cabs/loaders/backends, tests.
@@ -201,7 +201,7 @@ with an exact `dosho-ref`; it builds explicit wheels for both projects and
 checks their installed origins before testing. Dosho also runs its full
 integration suite and docs against Ninja main automatically, with an optional
 `ninja-ref` override for candidate testing. See the maintained
-[cab ownership contract](https://stimela-ninja.readthedocs.io/en/latest/design_cab_boundary.html).
+[cab ownership contract](https://sninja.readthedocs.io/en/latest/design_cab_boundary.html).
 
 ## Pull requests
 
@@ -243,7 +243,7 @@ and publishes to PyPI.
 ## Repository protection
 
 The active `main` branch ruleset lives in GitHub repository settings.
-[`.github/main-ruleset.json`](https://github.com/shinobi-dosho/stimela-ninja/blob/main/.github/main-ruleset.json) records that policy;
+[`.github/main-ruleset.json`](https://github.com/shinobi-dosho/sninja/blob/main/.github/main-ruleset.json) records that policy;
 committing the file does not apply or update the setting. If the repository is
 recreated and has no ruleset, an admin can apply it once from the repository
 root:
@@ -259,11 +259,11 @@ creates another one rather than updating the current rule.
 ## License
 
 By contributing, you agree that your contributions are licensed under the
-project's [Apache License 2.0](https://github.com/shinobi-dosho/stimela-ninja/blob/main/LICENSE).
+project's [Apache License 2.0](https://github.com/shinobi-dosho/sninja/blob/main/LICENSE).
 
 You are responsible for ensuring that you have the right to submit your
 contribution under this licence, including any necessary employer or
 third-party permissions. Do not submit confidential, proprietary, or
 otherwise restricted material that you are not authorised to release.
 The project's open-source terms apply irrespective of contributors'
-employment or institutional affiliations. See [NOTICE](https://github.com/shinobi-dosho/stimela-ninja/blob/main/NOTICE).
+employment or institutional affiliations. See [NOTICE](https://github.com/shinobi-dosho/sninja/blob/main/NOTICE).

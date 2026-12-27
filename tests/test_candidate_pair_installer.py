@@ -19,7 +19,7 @@ def test_candidate_identity_verification(make_venv, tmp_path, mismatch):
     python = env / "bin/python"
     site = Path(subprocess.check_output([str(python), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True).strip())
     sources, wheels = [], []
-    for distribution, module in (("stimela-ninja", "shinobi"), ("dosho", "dosho")):
+    for distribution, module in (("sninja", "shinobi"), ("dosho", "dosho")):
         source = tmp_path / module
         source.mkdir()
         (source / "pyproject.toml").write_text('[project]\nversion = "0.2.0b1"\n')

@@ -1,28 +1,28 @@
 #!/usr/bin/env bash
 # Daily dosho-watch digest. Classifies new commits on dosho main by
 # conventional-commit markers (type!: subjects, BREAKING CHANGE footers,
-# feat:) plus new tags/releases, and opens an issue on stimela-ninja.
+# feat:) plus new tags/releases, and opens an issue on sninja.
 # The issue body ends with a "Last checked dosho commit: <sha>" marker
 # that the next run reads to know where to resume.
 #
-# When there is new activity, it also runs stimela-ninja's CI tests
+# When there is new activity, it also runs sninja's CI tests
 # (uv, --group dev) with dosho installed from the fresh clone, so obvious
 # breakage shows up in the issue instead of waiting to be discovered.
 #
-# Expects: cwd containing ./stimela-ninja (this repo) and ./dosho (clone of
+# Expects: cwd containing ./sninja (this repo) and ./dosho (clone of
 # shinobi-dosho/dosho, main checked out), uv on PATH, and GH_TOKEN with
-# issues:write on stimela-ninja.
+# issues:write on sninja.
 set -euo pipefail
 
-REPO=shinobi-dosho/stimela-ninja
+REPO=shinobi-dosho/sninja
 DOSHO=shinobi-dosho/dosho
 
 ROOT=$PWD
-watch_cache="$ROOT/stimela-ninja/.work-cache/dosho-watch"
+watch_cache="$ROOT/sninja/.work-cache/dosho-watch"
 mkdir -p "$watch_cache/tmp"
 export TMPDIR="$watch_cache/tmp"
 export UV_CACHE_DIR="${UV_CACHE_DIR:-$watch_cache/cache}"
-ninja_sha=$(git -C "$ROOT/stimela-ninja" rev-parse HEAD)
+ninja_sha=$(git -C "$ROOT/sninja" rev-parse HEAD)
 dosho_sha=$(git -C "$ROOT/dosho" rev-parse HEAD)
 cd dosho
 
@@ -67,7 +67,7 @@ ci_status=skip
 ci_detail="uv not on PATH; tests not run"
 simms_note=""
 if command -v uv >/dev/null; then
-    cd "$ROOT/stimela-ninja"
+    cd "$ROOT/sninja"
     if ! uv sync --quiet --locked --python 3.12 --group dev 2>"$watch_cache/setup.err"; then
         ci_status=fail
         ci_detail="environment setup failed before tests ran:
@@ -101,7 +101,7 @@ body="$watch_cache/dosho-watch-body.md"
          "below alongside the CI result."
     echo
     echo "## CI tests (locked dependencies + candidate wheel pair)"
-    echo "Tested source HEADs: stimela-ninja=$ninja_sha; dosho=$dosho_sha"
+    echo "Tested source HEADs: sninja=$ninja_sha; dosho=$dosho_sha"
     case "$ci_status" in
         pass) echo "✅ Passed — \`$(printf '%s\n' "$ci_detail" | tail -n1)\`" ;;
         fail)

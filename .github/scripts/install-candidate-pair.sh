@@ -38,7 +38,7 @@ from urllib.parse import unquote, urlparse
 
 sites = {Path(sysconfig.get_path(key)).resolve() for key in ("purelib", "platlib")}
 for distribution, module, source, wheel in (
-    ("stimela-ninja", "shinobi", sys.argv[1], sys.argv[3]),
+    ("sninja", "shinobi", sys.argv[1], sys.argv[3]),
     ("dosho", "dosho", sys.argv[2], sys.argv[4]),
 ):
     source, wheel = Path(source).resolve(), Path(wheel).resolve()
