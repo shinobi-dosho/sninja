@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sninja"
-version = "1.0.0.dev0"
+version = "1.0.0b1"
 description = "Stimela Ninja -- A robust, flexible and simple framework for reproducible radio astronomy pipelines"
 readme = "README.rst"
 license = "Apache-2.0"
@@ -14,7 +14,7 @@ authors = [
     { name = "Sphesihle Makhathini", email = "sphemakh@gmail.com" },
 ]
 dependencies = [
-    "dosho[validation]>=0.2.0b2,<0.3",
+    "dosho[validation]>=1.0.0b1,<1.1",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "pyyaml>=6.0.5",
@@ -108,14 +108,6 @@ Issues = "https://github.com/shinobi-dosho/sninja/issues"
 
 [project.scripts]
 sninja = "shinobi.cli:main"
-
-# Development tracks dosho's main branch: shinobi and dosho change together,
-# and catalogue fixes land there before a release. uv.lock pins the commit,
-# so `uv sync --locked` stays reproducible; `uv lock --upgrade-package dosho`
-# moves it. Sources never reach the published metadata, so a PyPI install
-# still resolves the released dosho range in `dependencies`.
-[tool.uv.sources]
-dosho = { git = "https://github.com/shinobi-dosho/dosho", branch = "main" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/shinobi"]

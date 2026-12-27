@@ -164,6 +164,8 @@ jobs:
     name: Publish to PyPI
     needs: [build, distribution-smoke]
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write
     steps:
       - name: Download distribution
         uses: actions/download-artifact@v8
@@ -173,5 +175,3 @@ jobs:
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          password: ${{ secrets.PYPI_TOKEN }}

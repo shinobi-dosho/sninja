@@ -290,11 +290,15 @@ wheels = [
 
 [[package]]
 name = "dosho"
-version = "0.2.0b2"
-source = { git = "https://github.com/shinobi-dosho/dosho?branch=main#1248ec88f10afa2d01d1fc1f4eb7ab167cee00c1" }
+version = "1.0.0b1"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
     { name = "pyyaml" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9f/8d/5c3282dff2500f9162484b885d13d215bb5d5d84a8f44edccac261fa17f0/dosho-1.0.0b1.tar.gz", hash = "sha256:f712888d15975889a7dd475dc8cd971369e49c73550ada910047c87d91141778", size = 236454, upload-time = "2026-12-27T08:22:13.279Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f5/8a/14c469def37f8a1ab2c80dc353d8a70e76c8cb4308fe27ab47c9a57544ee/dosho-1.0.0b1-py3-none-any.whl", hash = "sha256:67773cdb4693777f2cf9c0c89476d5cc2aaa09a2e7b4a4812091e673f4029a31", size = 286536, upload-time = "2026-12-27T08:22:12.235Z" },
 ]
 
 [package.optional-dependencies]
@@ -1418,7 +1422,7 @@ wheels = [
 
 [[package]]
 name = "sninja"
-version = "1.0.0.dev0"
+version = "1.0.0b1"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
@@ -1478,7 +1482,7 @@ noise-analysis = [
 requires-dist = [
     { name = "astropy", marker = "extra == 'fits'", specifier = ">=8.0.3,<9" },
     { name = "click", specifier = ">=8.5.1" },
-    { name = "dosho", extras = ["validation"], git = "https://github.com/shinobi-dosho/dosho?branch=main" },
+    { name = "dosho", extras = ["validation"], specifier = ">=1.0.0b1,<1.1" },
     { name = "packaging", specifier = ">=26.4" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
@@ -1502,7 +1506,7 @@ docs = [
     { name = "sphinx", specifier = ">=7.2" },
     { name = "sphinx-copybutton", specifier = ">=0.5" },
 ]
-examples = [{ name = "dosho", git = "https://github.com/shinobi-dosho/dosho?branch=main" }]
+examples = [{ name = "dosho" }]
 measurement-set = [
     { name = "msutils", specifier = ">=3.2.0" },
     { name = "python-casacore", specifier = ">=3.7,<4" },
