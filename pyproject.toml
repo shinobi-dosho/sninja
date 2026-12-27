@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "stimela-ninja"
+name = "sninja"
 version = "1.0.0.dev0"
 description = "Stimela Ninja -- A robust, flexible and simple framework for reproducible radio astronomy pipelines"
 readme = "README.rst"
@@ -29,8 +29,8 @@ dependencies = [
 ms = ["python-casacore>=3.7,<4"]
 fits = ["astropy>=8.0.3,<9"]
 # Compatibility aliases; keep inspector dependencies in the short extras above.
-ms-contract = ["stimela-ninja[ms]"]
-fits-contract = ["stimela-ninja[fits]"]
+ms-contract = ["sninja[ms]"]
+fits-contract = ["sninja[fits]"]
 
 [dependency-groups]
 dev = [
@@ -101,13 +101,13 @@ audit = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/shinobi-dosho/stimela-ninja"
-Repository = "https://github.com/shinobi-dosho/stimela-ninja"
-Documentation = "https://stimela-ninja.readthedocs.io"
-Issues = "https://github.com/shinobi-dosho/stimela-ninja/issues"
+Homepage = "https://github.com/shinobi-dosho/sninja"
+Repository = "https://github.com/shinobi-dosho/sninja"
+Documentation = "https://sninja.readthedocs.io"
+Issues = "https://github.com/shinobi-dosho/sninja/issues"
 
 [project.scripts]
-stimela-ninja = "shinobi.cli:main"
+sninja = "shinobi.cli:main"
 
 # Development tracks dosho's main branch: shinobi and dosho change together,
 # and catalogue fixes land there before a release. uv.lock pins the commit,

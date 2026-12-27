@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# stimela-ninja pre-commit hook: audit the project's dependencies against
+# sninja pre-commit hook: audit the project's dependencies against
 # PyPI's advisory database when a commit changes what those dependencies are.
 # Tracked in the repo and enabled per clone with
 #

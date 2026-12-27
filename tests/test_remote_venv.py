@@ -636,7 +636,7 @@ def test_the_default_is_the_launcher_ninja_actually_is():
     from shinobi import __version__
 
     source = launcher_source()
-    assert source.specs == (f"stimela-ninja=={__version__}",)
+    assert source.specs == (f"sninja=={__version__}",)
     assert source.mode == MODE_UV_PIP_INSTALL
 
 

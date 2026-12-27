@@ -74,7 +74,7 @@ You can hand-write the pydantic models, or build them from a compact
 :func:`shinobi.loaders.build_model` (the same helper the YAML loaders use).
 ``FITSImage`` declares the restored image read by Breizorro and the mask it
 creates. These direct input and output paths infer read and create access.
-Running the FITS contract requires ``stimela-ninja[fits]`` and native WSClean
+Running the FITS contract requires ``sninja[fits]`` and native WSClean
 and Breizorro executables.
 
 Run a single cab
@@ -85,9 +85,9 @@ needed. Dosho is installed with Shinobi; inspect its ready-made WSClean cab:
 
 .. code-block:: console
 
-    $ stimela-ninja run dosho.cabs:wsclean --help
+    $ sninja run dosho.cabs:wsclean --help
 
-``stimela-ninja run`` accepts ``module:attribute`` targets and derives the command's
+``sninja run`` accepts ``module:attribute`` targets and derives the command's
 options from the cab's input schema. The hand-defined ``wsclean`` above is
 used in the recipe below to illustrate cab declaration and step wiring.
 
@@ -127,7 +127,7 @@ produces for a given set of inputs:
 
 .. code-block:: console
 
-    $ stimela-ninja run myrecipe.py:selfcal --ms data.ms --dryrun
+    $ sninja run myrecipe.py:selfcal --ms data.ms --dryrun
           image
             │
             │
@@ -148,7 +148,7 @@ Drop ``--dryrun`` to execute it for real:
 
 .. code-block:: console
 
-    $ stimela-ninja run myrecipe.py:selfcal --ms data.ms
+    $ sninja run myrecipe.py:selfcal --ms data.ms
 
 Where to next
 -------------

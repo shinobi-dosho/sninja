@@ -322,12 +322,12 @@ file or programmatically.
 Inspecting the result
 ---------------------
 
-Whichever loader you use, ``stimela-ninja cab`` dumps the resolved schema as JSON so
+Whichever loader you use, ``sninja cab`` dumps the resolved schema as JSON so
 you can confirm how a definition was interpreted:
 
 .. code-block:: console
 
-    $ stimela-ninja cab cabs.yml wsclean
+    $ sninja cab cabs.yml wsclean
 
 Output-family declarations
 --------------------------

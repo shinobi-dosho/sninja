@@ -171,7 +171,7 @@ def test_launch_remote_captures_pid_from_echoed_output(monkeypatch):
     assert "setsid env -u POSIXLY_CORRECT bash -c" in remote_cmd
     assert ". venv/bin/activate" in remote_cmd
     assert "recipe.py:tool" in remote_cmd
-    assert "/remote/path/stimela-ninja-run-" in remote_cmd  # log/exit paths are absolute, not cwd-relative
+    assert "/remote/path/sninja-run-" in remote_cmd  # log/exit paths are absolute, not cwd-relative
 
 
 def test_launch_remote_defaults_to_activating_a_venv(monkeypatch):
@@ -214,7 +214,7 @@ def test_launch_remote_refuses_two_venv_flags_that_disagree(monkeypatch):
 
 def test_launch_remote_honours_a_custom_launcher(monkeypatch):
     """A downstream CLI runs its own entry point, and its log/exit files
-    are named after it so they can't collide with a `stimela-ninja run`'s.
+    are named after it so they can't collide with a `sninja run`'s.
     """
     captured = {}
 
@@ -268,7 +268,7 @@ def test_launch_remote_refuses_an_empty_launcher_executable(monkeypatch, executa
     assert not called
 
 
-def test_launch_remote_defaults_to_stimela_ninja_run(monkeypatch):
+def test_launch_remote_defaults_to_sninja_run(monkeypatch):
     captured = {}
 
     def fake_run(args, **kwargs):
@@ -278,12 +278,12 @@ def test_launch_remote_defaults_to_stimela_ninja_run(monkeypatch):
     monkeypatch.setattr("shinobi.offload.ssh.subprocess.run", fake_run)
     handle = launch_remote(RemoteSpec("host", "/p"), "recipe.py:tool", [], venv="off")
 
-    assert "stimela-ninja run recipe.py:tool" in captured["args"][-1]
-    assert handle.log_file.startswith("stimela-ninja-run-")
+    assert "sninja run recipe.py:tool" in captured["args"][-1]
+    assert handle.log_file.startswith("sninja-run-")
 
 
 def test_launch_remote_mints_an_id_and_names_its_files_after_it(monkeypatch):
-    """Two launches in the same second used to share `stimela-ninja-run-<ts>.log`;
+    """Two launches in the same second used to share `sninja-run-<ts>.log`;
     the launch id's first eight characters keep them apart.
     """
     commands = []
@@ -299,8 +299,8 @@ def test_launch_remote_mints_an_id_and_names_its_files_after_it(monkeypatch):
 
     for handle, remote_cmd in zip((first, second), commands):
         assert re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}", handle.launch_id)
-        assert handle.log_file == f"stimela-ninja-run-1765360000-{handle.launch_id[:8]}.log"
-        assert handle.exit_file == f"stimela-ninja-run-1765360000-{handle.launch_id[:8]}.exit"
+        assert handle.log_file == f"sninja-run-1765360000-{handle.launch_id[:8]}.log"
+        assert handle.exit_file == f"sninja-run-1765360000-{handle.launch_id[:8]}.exit"
         assert f"/p/{handle.log_file}" in remote_cmd
         assert f"/p/{handle.exit_file}" in remote_cmd
     assert first.launch_id != second.launch_id
@@ -325,7 +325,7 @@ def test_launch_remote_wraps_the_run_so_it_can_be_cancelled(monkeypatch):
     assert wrapped == (
         f": shinobi-launch={handle.launch_id}; shinobi_signalled=; "
         "exec 9> >(trap '' TERM; while read -r request; do [ \"$request\" = cancel ] && kill -s TERM 0; done); trap shinobi_signalled=1 TERM; "
-        f'(cd /p; exec -- stimela-ninja run recipe.py:tool --text hi) 9>&-; echo "$? {handle.launch_id}${{shinobi_signalled:+ signalled}}" > /p/{handle.exit_file}'
+        f'(cd /p; exec -- sninja run recipe.py:tool --text hi) 9>&-; echo "$? {handle.launch_id}${{shinobi_signalled:+ signalled}}" > /p/{handle.exit_file}'
     )
     assert handle.wrapper_version == 1
 
@@ -379,7 +379,7 @@ def test_launch_remote_exports_env_after_the_venv_activation(monkeypatch):
     remote_cmd = captured["args"][-1]
     assert "export APPTAINER_CACHEDIR=/home/u/.apptainer/cache" in remote_cmd
     assert remote_cmd.index("bin/activate") < remote_cmd.index("export APPTAINER_CACHEDIR")
-    assert remote_cmd.index("export APPTAINER_CACHEDIR") < remote_cmd.index("stimela-ninja run")
+    assert remote_cmd.index("export APPTAINER_CACHEDIR") < remote_cmd.index("sninja run")
 
 
 def test_launch_remote_quotes_env_values(monkeypatch):
@@ -517,7 +517,7 @@ def test_a_missing_second_venv_is_not_an_error(tmp_path):
 
 def test_no_venv_at_all_says_so(tmp_path):
     """`--add-venv` defaults to on, so this is the common case on a host that
-    has no venv -- and it used to be silent, leaving `stimela-ninja run` to resolve
+    has no venv -- and it used to be silent, leaving `sninja run` to resolve
     against whatever the login shell's PATH held.
     """
     out = _run_snippet(tmp_path, _venv_activation("/some/where"), present=())
@@ -530,7 +530,7 @@ def test_not_found_message_quotes_a_hostile_remote_path(tmp_path):
     remote_path = f"/scratch/O'Brien; touch {injected}; $(printf command-substitution); #"
     out = _run_snippet(tmp_path, _venv_activation(remote_path), present=())
 
-    assert out == (f"stimela-ninja: no venv found under {remote_path} (tried venv/, .venv/) -- running against the login shell PATH")
+    assert out == (f"sninja: no venv found under {remote_path} (tried venv/, .venv/) -- running against the login shell PATH")
     assert not injected.exists()
 
 
@@ -1088,7 +1088,7 @@ def test_launch_remote_fails_before_detaching_when_launcher_missing_in_venv(tmp_
         )
 
     monkeypatch.setattr("shinobi.offload.ssh.subprocess.run", run_locally)
-    with pytest.raises(BackendError, match="launcher 'stimela-ninja' not found"):
+    with pytest.raises(BackendError, match="launcher 'sninja' not found"):
         launch_remote(RemoteSpec("host", str(remote_dir)), "recipe.py:tool", [], venv="use")
 
     assert list(remote_dir.glob("*.log")) == []
@@ -1096,14 +1096,14 @@ def test_launch_remote_fails_before_detaching_when_launcher_missing_in_venv(tmp_
 
 
 def test_launch_remote_detaches_when_launcher_exists_in_venv(tmp_path, monkeypatch):
-    """When the venv provides `stimela-ninja`, the preflight check passes and
+    """When the venv provides `sninja`, the preflight check passes and
     the detached wrapper runs it and records the exit status."""
     import subprocess as real_subprocess
     import time
 
     real_run = real_subprocess.run
     remote_dir = tmp_path / "remote"
-    _make_fake_venv(remote_dir / "venv", executables={"stimela-ninja": '#!/bin/sh\necho "ran:$*"\n'})
+    _make_fake_venv(remote_dir / "venv", executables={"sninja": '#!/bin/sh\necho "ran:$*"\n'})
 
     def run_locally(args, **kwargs):
         assert args[:3] == ["ssh", "--", "host"]

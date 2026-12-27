@@ -156,8 +156,9 @@ jobs:
           print(f"wheel: {shinobi.__file__}; dosho: {dosho.__file__}")
           PY
           test ! -e "$RUNNER_TEMP/wheel-smoke/bin/ninja"
-          "$RUNNER_TEMP/wheel-smoke/bin/stimela-ninja" cabs list > "$RUNNER_TEMP/stimela-ninja-cabs.txt"
-          grep -q dosho "$RUNNER_TEMP/stimela-ninja-cabs.txt"
+          test ! -e "$RUNNER_TEMP/wheel-smoke/bin/stimela-ninja"
+          "$RUNNER_TEMP/wheel-smoke/bin/sninja" cabs list > "$RUNNER_TEMP/sninja-cabs.txt"
+          grep -q dosho "$RUNNER_TEMP/sninja-cabs.txt"
 
   publish:
     name: Publish to PyPI

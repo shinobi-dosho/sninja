@@ -15,16 +15,17 @@ its Python packages separate from your other projects:
 
     $ python3 -m venv .venv
     $ source .venv/bin/activate
-    $ pip install "git+https://github.com/shinobi-dosho/stimela-ninja.git"
+    $ pip install "git+https://github.com/shinobi-dosho/sninja.git"
 
 If you already have a Python environment for this work, activate it and run
-just the last command. Until ``v1.0.0`` is published on PyPI, install from
-source (or a locally built wheel): the earlier ``0.2.0b1`` beta on PyPI
-installed only ``ninja`` and does not provide the ``stimela-ninja`` command.
+just the last command. Until ``sninja`` ``v1.0.0`` is published on PyPI,
+install from source (or a locally built wheel): the earlier ``stimela-ninja``
+``0.2.0b1`` beta on PyPI installed only ``ninja`` and does not provide the
+``sninja`` command.
 
-The installation includes the ``stimela-ninja`` command, the ``shinobi`` Python
+The installation includes the ``sninja`` command, the ``shinobi`` Python
 package, and Dosho's ready-made tool definitions. Python dependencies are
-installed automatically. The package to install is ``stimela-ninja``;
+installed automatically. The package to install is ``sninja``;
 the unrelated package named ``shinobi`` on PyPI is a different project.
 
 Check the installation
@@ -32,14 +33,14 @@ Check the installation
 
 .. code-block:: console
 
-    $ stimela-ninja --help
-    $ stimela-ninja cabs list
-    $ stimela-ninja cabs show wsclean
+    $ sninja --help
+    $ sninja cabs list
+    $ sninja cabs show wsclean
 
 These commands show help, list available tools, and display WSClean's
 parameters. They do not run an astronomy tool or need any data.
 
-If your terminal cannot find ``stimela-ninja``, activate the environment again with
+If your terminal cannot find ``sninja``, activate the environment again with
 ``source .venv/bin/activate``. You also need to activate it when opening a
 new terminal.
 
@@ -53,7 +54,7 @@ separately. Choose how you want to run it:
   must be available in your terminal. A cab with a container image can then
   use that image to run the tool.
 * **Already installed on your computer:** select ``native`` with
-  ``stimela-ninja --backend native run ...``. The tool's command must be available
+  ``sninja --backend native run ...``. The tool's command must be available
   in your terminal.
 * **Another container system or a cluster:** see :doc:`concepts/backends`
   for Docker, Podman and cluster setup, supported workflows and verification
@@ -72,19 +73,19 @@ checks. For Measurement Sets:
 
 .. code-block:: console
 
-    $ pip install "stimela-ninja[ms] @ git+https://github.com/shinobi-dosho/stimela-ninja.git"
+    $ pip install "sninja[ms] @ git+https://github.com/shinobi-dosho/sninja.git"
 
 For FITS images and tables:
 
 .. code-block:: console
 
-    $ pip install "stimela-ninja[fits] @ git+https://github.com/shinobi-dosho/stimela-ninja.git"
+    $ pip install "sninja[fits] @ git+https://github.com/shinobi-dosho/sninja.git"
 
 For both:
 
 .. code-block:: console
 
-    $ pip install "stimela-ninja[ms,fits] @ git+https://github.com/shinobi-dosho/stimela-ninja.git"
+    $ pip install "sninja[ms,fits] @ git+https://github.com/shinobi-dosho/sninja.git"
 
 The imaging and masking quickstart needs ``fits``. Recipes using strict
 Measurement Set definitions from Dosho may need both extras.

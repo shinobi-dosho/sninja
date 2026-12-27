@@ -1,4 +1,4 @@
-"""Sphinx configuration for the stimela-ninja documentation.
+"""Sphinx configuration for the sninja documentation.
 
 Autodoc imports the ``shinobi`` package, so the build environment must have it
 installed (``uv sync --group docs`` locally; Read the Docs installs it via
@@ -14,7 +14,7 @@ from shinobi import __version__
 
 # -- Project information -----------------------------------------------------
 
-project = "stimela-ninja"
+project = "sninja"
 author = "Sphesihle Makhathini"
 copyright = f"{datetime.now(tz=timezone.utc).year}, {author}"
 
@@ -152,11 +152,11 @@ intersphinx_mapping = {
 # -- HTML output -------------------------------------------------------------
 
 html_theme = "furo"
-html_title = f"stimela-ninja {release}"
+html_title = f"sninja {release}"
 html_static_path = ["_static"]
 
 html_theme_options = {
-    "source_repository": "https://github.com/shinobi-dosho/stimela-ninja/",
+    "source_repository": "https://github.com/shinobi-dosho/sninja/",
     "source_branch": "main",
     "source_directory": "docs/",
 }

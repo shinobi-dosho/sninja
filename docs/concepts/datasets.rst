@@ -51,7 +51,7 @@ The annotation describes the Measurement Set format and its versioned profile;
 
 .. code-block:: console
 
-   pip install "stimela-ninja[ms] @ git+https://github.com/shinobi-dosho/stimela-ninja.git"
+   pip install "sninja[ms] @ git+https://github.com/shinobi-dosho/sninja.git"
 
 A run with a strict MSv2 contract needs the extra wherever datasets are
 observed, even when no step reads an existing dataset, because every dataset
@@ -660,7 +660,7 @@ under the durable workflow claim. This route is available only when submission
 is given a persisted physical-M2 qualification for the exact shared tree; the
 worker verifies the frozen qualification and digest again on the compute node.
 A remote CLI launch likewise delegates
-planning to the remote ``stimela-ninja`` process. ``backend="remote"`` is not a step
+planning to the remote ``sninja`` process. ``backend="remote"`` is not a step
 backend; use the CLI's remote launch option.
 
 After the backend returns or raises, Shinobi observes again while the claim is
@@ -721,7 +721,7 @@ state name, or a mutated field Tier 1 would decline (unsupported containers, sca
 wired to a keyless producer).  Because states are named by the writing step's
 cache key, a writing leaf caches automatically, whatever the configured
 default.  Only an *explicit* ``cache=False`` refuses the workflow: the call
-argument (``stimela-ninja run --no-cache``), the writer's own ``cache`` or an
+argument (``sninja run --no-cache``), the writer's own ``cache`` or an
 enclosing recipe's.  Snapshots must not be ``off``, and every writer must
 journal into the workflow's cache directory.  Each attempt's cache decision
 says when caching was enabled automatically.  A field wired from the
@@ -820,7 +820,7 @@ version 2 atomically with that evidence.
 Detached worker execution
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``stimela-ninja compile --worker --submit`` supports the same contained read,
+``sninja compile --worker --submit`` supports the same contained read,
 write and create contracts on a site whose worker, workspace, submission,
 cache, snapshot and ownership paths are proven shared at identical absolute
 paths.  Preparation retains its submission-host observation as evidence and
@@ -880,7 +880,7 @@ To explicitly regenerate the dataset and invalidate dependent results, use:
 
 .. code-block:: console
 
-   $ stimela-ninja run pipeline.py:sim --ms obs.ms --overwrite simulate
+   $ sninja run pipeline.py:sim --ms obs.ms --overwrite simulate
 
 ``--overwrite STEP`` (repeatable; ``overwrite_steps=["simulate"]`` from
 Python) deletes the existing ``create`` targets of STEP and invalidates the
@@ -888,7 +888,7 @@ cached results of STEP and everything downstream of it -- through wiring,
 ``after`` and access-hazard edges -- before the workflow plans.  The deletion
 runs under its own short exclusive claim, after reconciling any interrupted
 strict mutation on the target, and drops the target's journal history (its
-snapshots stay for ``stimela-ninja cache evict``).  The workflow then plans and
+snapshots stay for ``sninja cache evict``).  The workflow then plans and
 claims as usual; a target recreated by someone else in between is refused,
 not overwritten.  The attempt record lists each ``overwrites`` entry.
 
@@ -925,7 +925,7 @@ FITS image and table contracts
 ``fits-image/v1`` and ``fits-table/v1`` declarations. Model construction,
 serialization and JSON Schema generation perform no filesystem inspection and
 import no Astropy. These contracts describe FITS formats; Astropy supplies the
-current parser and WCS validation. Install ``stimela-ninja[fits]`` in
+current parser and WCS validation. Install ``sninja[fits]`` in
 the environment performing lifecycle inspection,
 or use ``uv sync --group dev --extra fits`` for FITS acceptance tests.
 The ordinary CI matrix keeps these dependencies optional and skips the FITS
@@ -1050,7 +1050,7 @@ Dosho provides ``wsclean-readonly``, ``ddfacet-readonly`` and
 ``quartical-readonly`` alongside the general writer cabs. Resolve them with
 ``dosho.get("wsclean-readonly")`` or import the underscored attributes, for
 example ``from dosho.cabs import wsclean_readonly``. Inspect their required
-inputs with ``stimela-ninja run dosho.cabs:wsclean_readonly --help``.
+inputs with ``sninja run dosho.cabs:wsclean_readonly --help``.
 
 These variants declare strict MSv2 reads and protect their input paths with
 ``writable: false``. Fixed schema choices and cab-owned argv constants disable

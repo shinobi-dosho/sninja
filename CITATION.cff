@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it using these metadata."
-title: "stimela-ninja"
+title: "sninja"
 abstract: >-
   Stimela Ninja -- a functional, flexible, and simple framework for reproducible
   radio astronomy pipelines.
@@ -10,10 +10,10 @@ authors:
     given-names: "Sphesihle"
     email: "sphemakh@gmail.com"
     orcid: "https://orcid.org/0000-0001-9565-9622"
-version: "0.2.0b1"
+version: "1.0.0.dev0"
 license: Apache-2.0
-repository-code: "https://github.com/shinobi-dosho/stimela-ninja"
-url: "https://github.com/shinobi-dosho/stimela-ninja"
+repository-code: "https://github.com/shinobi-dosho/sninja"
+url: "https://github.com/shinobi-dosho/sninja"
 keywords:
   - radio astronomy
   - pipelines

@@ -3,16 +3,16 @@ from importlib.metadata import PackageNotFoundError, version as _dist_version
 
 # Read the version off the installed distribution rather than restating it
 # here. A hand-maintained literal is a second place to bump, and it silently
-# rotted: it still said "0.1.0b1" three releases later, so `stimela-ninja version`
+# rotted: it still said "0.1.0b1" three releases later, so `sninja version`
 # lied and every run manifest recorded `shinobi_version: "0.1.0b1"` -- the
 # one field whose whole job is telling you which shinobi produced a result.
 # Derived, it cannot drift from pyproject.toml.
 #
-# The fallback only applies when `shinobi` is importable but `stimela-ninja`
+# The fallback only applies when `shinobi` is importable but `sninja`
 # is not installed -- a source tree on PYTHONPATH. Nothing legitimate ships
 # that way, so it is a marker, not a version anyone should see recorded.
 try:
-    __version__ = _dist_version("stimela-ninja")
+    __version__ = _dist_version("sninja")
 except PackageNotFoundError:  # pragma: no cover -- uninstalled source tree
     __version__ = "0+unknown"
 
