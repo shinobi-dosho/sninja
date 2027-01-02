@@ -931,7 +931,7 @@ or use ``uv sync --group dev --extra fits`` for FITS acceptance tests.
 The ordinary CI matrix keeps these dependencies optional and skips the FITS
 modules when Astropy is absent. The measurement-set CI matrix installs the
 ``measurement-set`` group and ``fits`` extra and runs the FITS modules,
-including real MS/FITS product-gate integration tests, on Python 3.11 and 3.12.
+including real MS/FITS product-gate integration tests, on Python 3.12 and 3.13.
 
 ``FITSImage`` selects a primary image or ordinary IMAGE extension of any
 physical rank: there is no cube subtype or minimum-rank taxonomy. Zero-length

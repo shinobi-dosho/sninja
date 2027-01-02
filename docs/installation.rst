@@ -1,7 +1,7 @@
 Installation
 ============
 
-You need **Python 3.11 or newer**. These instructions use a Linux or macOS
+You need **Python 3.12 or newer**. These instructions use a Linux or macOS
 terminal. You can install Stimela Ninja and explore its tools before setting
 up containers or a cluster.
 

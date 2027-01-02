@@ -348,7 +348,7 @@ The current ownership, security and compatibility contract is recorded in
 :doc:`../design_cab_boundary`.
 
 Shinobi and Dosho's validation extra require Pydantic 2.14 or newer, including
-for threaded product-family handoffs. The tested Python range is 3.11–3.14.
+for threaded product-family handoffs. The tested Python range is 3.12–3.14.
 
 The mandatory validation dependency also supplies reusable recipe input
 structures without introducing a recipe language:

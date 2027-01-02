@@ -212,7 +212,8 @@ integration suite and docs against Ninja main automatically, with an optional
 3. Push and open a PR against `main`. Reference any related issue
    (e.g. "Closes #12").
 4. **CI must be green.** The `test` job runs the suite, lint and the format
-   check across Python 3.11 to 3.14 — that's the merge gate. If an automated
+   check across Python 3.12 to 3.14. The required Python 3.11 check verifies
+   that the installer rejects the wheel on that interpreter. If an automated
    `review` job posts an AI code-review comment, treat it as advisory. Check
    the tree before acting on a "this doesn't exist / is unused" claim.
 
