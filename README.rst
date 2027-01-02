@@ -22,7 +22,7 @@ Citation information can be found in `CITATION.cff <CITATION.cff>`_.
 Installation
 ------------
 
-Requires Python 3.11 or newer. Until ``sninja`` ``v1.0.0`` is published on
+Requires Python 3.12 or newer. Until ``sninja`` ``v1.0.0`` is published on
 PyPI, install from source (the earlier ``stimela-ninja`` ``0.2.0b1`` beta on
 PyPI installed only ``ninja``)::
 

@@ -20,13 +20,31 @@ on:
       - main
 
 jobs:
+  python-floor:
+    # Branch protection requires this check by name.
+    name: Python 3.11
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Verify the wheel rejects Python 3.11
+        run: |
+          uv build --wheel --python 3.12
+          uv venv --python 3.11 --seed .work-cache/python311
+          if .work-cache/python311/bin/python -m pip install --no-deps --no-index dist/sninja-*.whl > install.log 2>&1; then
+            echo 'The wheel installed on Python 3.11' >&2
+            exit 1
+          fi
+          cat install.log
+          grep -F 'requires a different Python' install.log | grep -F '>=3.12'
+
   test:
     name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.12", "3.13", "3.14"]
 
     steps:
       - name: Checkout
@@ -115,7 +133,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.11', '3.12']
+        python-version: ['3.12', '3.13']
 
     steps:
       - name: Checkout
@@ -185,7 +203,7 @@ jobs:
       fail-fast: false
       # The lock resolves scipy 1.17 below Python 3.12 and 1.18 from it; run both.
       matrix:
-        python-version: ['3.11', '3.12']
+        python-version: ['3.12', '3.13']
 
     steps:
       - name: Checkout

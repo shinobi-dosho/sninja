@@ -106,11 +106,7 @@ def download_cultcargo(
         tarball_path.write_bytes(tarball_data)
 
         if not hasattr(tarfile, "data_filter"):
-            raise RuntimeError(
-                "This Python's tarfile module lacks the extraction filter needed to safely "
-                "extract untrusted archives (needs Python >=3.12, or a patched >=3.10.12/"
-                ">=3.11.4). Upgrade Python to use 'sninja download'."
-            )
+            raise RuntimeError("Use a Python 3.12+ build with tarfile.data_filter to extract archives with 'sninja download'.")
 
         try:
             with tarfile.open(tarball_path, "r:gz") as tar:

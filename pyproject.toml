@@ -9,7 +9,7 @@ description = "Stimela Ninja -- A robust, flexible and simple framework for repr
 readme = "README.rst"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 authors = [
     { name = "Sphesihle Makhathini", email = "sphemakh@gmail.com" },
 ]
