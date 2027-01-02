@@ -29,6 +29,7 @@ dependencies = [
 ms = ["python-casacore>=3.7,<4"]
 fits = ["astropy>=8.0.3,<9"]
 # Compatibility aliases; keep inspector dependencies in the short extras above.
+scientific = ["arraypact[units]>=0.1.0,<0.2", "arraypact-radio>=0.1.0,<0.2", "dask[array]>=2025.1", "fitstoolz>=0.2.2,<0.3; python_version < '3.14'"]
 ms-contract = ["sninja[ms]"]
 fits-contract = ["sninja[fits]"]
 

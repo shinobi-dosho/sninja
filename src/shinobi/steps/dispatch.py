@@ -2318,6 +2318,10 @@ def _dispatch(
         refuse_if_stopped()
         if _allocation_guard is not None:
             output_generation = _allocation_guard.begin_write()
+        if scope.scientific_contracts and func is not None:
+            from shinobi.scientific import check_scientific
+
+            check_scientific(scope, "input", ctx.prepare_inputs())
         if func is None:
             result = ctx.run()
         else:
@@ -2331,6 +2335,11 @@ def _dispatch(
             from shinobi.fits_products import validate_fits_outputs
 
             validate_fits_outputs(scope, result.outputs)
+            if scope.scientific_contracts:
+                from shinobi.scientific import check_scientific
+
+                values = result.inputs if result.inputs is not None else ctx.inputs
+                check_scientific(scope, "output", {name: getattr(values, name) for name in type(values).model_fields}, result.outputs)
         if cacheable and result.success:
             captured = ctx._product_captures.get(id(result))
             products = captured[1] if captured is not None else fallback_capture.finish(result.outputs)
@@ -2577,6 +2586,10 @@ def _run_cab(
         from shinobi.ownership import validate_contained_execution
 
         validate_contained_execution(cab, prepared, workspace=workspace, dataset_resources=dataset_resources or set(), planned_inputs=planned)
+    if cab.scientific_contracts:
+        from shinobi.scientific import check_scientific
+
+        check_scientific(cab, "input", prepared)
     if sandbox_root is not None:
         sandbox_dir = create_sandbox(sandbox_root, label or cab.name, **({"dataset_resources": dataset_resources} if dataset_resources else {}))
         run_inputs = absolutize_path_inputs(cab, prepared, workspace)
