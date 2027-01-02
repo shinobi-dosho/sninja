@@ -82,7 +82,10 @@ def adapt_definition(definition: Any) -> Any:
         from dosho.validation.pyfunc import get_pystep_definition
     except ImportError as exc:
         raise ImportError("This Shinobi source requires matching Dosho sources with neutral function schema support") from exc
-    declaration = get_pystep_definition(definition)
+    from dosho import validation
+
+    capabilities = {"scientific_contracts_version": 1} if hasattr(validation, "SCIENTIFIC_CONTRACT_VERSION") else {}
+    declaration = get_pystep_definition(definition, **capabilities)
     if declaration is not None:
         from shinobi.steps.pyfunc import pystep
 

@@ -30,6 +30,7 @@ from dosho.validation.schema import ParamMeta as CabParamMeta, Policies, ParamPa
 from shinobi._annotations import cached_model_discovery, walk_annotation
 from shinobi._input_schema import validate_input_model
 from shinobi.dataset_access import DatasetAccess, validate_scope_dataset_accesses
+from shinobi.scientific import ScientificContract, validate_ports
 from shinobi.fits_access import FITSAccess, validate_scope_fits_accesses
 from shinobi.exceptions import ParameterError
 from shinobi.derived import DerivedRead, derived_reads, validate_derived_read_scope
@@ -874,6 +875,7 @@ class Scope(BaseModel):
     # Declarative MSv2 access contracts, each tied to one input/output field.
     # Resolution is an explicit planning operation; constructing a Scope
     # performs validation only and never imports casacore or touches a path.
+    scientific_contracts: list[ScientificContract] = Field(default_factory=list, exclude_if=lambda value: not value)
     dataset_accesses: list[DatasetAccess] = Field(default_factory=list)
     fits_accesses: list[FITSAccess] = Field(default_factory=list)
     # Storage shared by framework consumers; nonempty declarations are supported
@@ -951,6 +953,7 @@ class Scope(BaseModel):
     def _dataset_access_fields_exist(self) -> "Scope":
         validate_scope_dataset_accesses(self)
         validate_scope_fits_accesses(self)
+        validate_ports(self)
         return self
 
     @field_serializer("inputs_model", "outputs_model")
@@ -1579,6 +1582,8 @@ class Recipe(Scope):
 
     @model_validator(mode="after")
     def _dataset_accesses_belong_on_leaves(self) -> "Recipe":
+        if self.scientific_contracts:
+            raise ValueError("scientific contracts belong on atomic steps")
         if self.dataset_accesses:
             raise ValueError("recipe dataset access metadata must be attached to the atomic steps that touch the dataset")
         return self

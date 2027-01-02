@@ -24,6 +24,7 @@ from dosho.validation.modelgen import (
     contain_include,
 )
 from shinobi.datasets import FITSImage, FITSTable, CasaTab, DatasetDeclarationError, MSv2, MSv4
+from shinobi.scientific import XarrayDataset
 from shinobi.products import DirectoryBundle, ProductFamily
 
 TYPE_BINDINGS = {
@@ -35,6 +36,7 @@ TYPE_BINDINGS = {
         "measurementsetv4": MSv4,
         "casatab": CasaTab,
         "casatable": CasaTab,
+        "xarray.dataset": XarrayDataset,
         "fitsimage": FITSImage,
         "fitstable": FITSTable,
         "directorybundle": DirectoryBundle,

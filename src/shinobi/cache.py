@@ -457,6 +457,10 @@ def cab_semantic_identity(cab: Cab) -> Any:
             ]
         )
 
+    if cab.scientific_contracts:
+        from shinobi.scientific import scientific_identity
+
+        declaration.append(scientific_identity(cab))
     return json.loads(json.dumps(declaration, sort_keys=True, default=str))
 
 
@@ -727,6 +731,14 @@ def compute_cache_key(
     # `max_workers`, which is likewise not part of a step's identity.
     # Re-running a step because someone re-tuned its memory declaration
     # would be a false invalidation, not a correctness win.
+    if scope.scientific_contracts:
+        if not isinstance(scope, Cab):
+            from shinobi.scientific import scientific_identity
+
+            parts.append(scientific_identity(scope))
+        from shinobi.scientific import scientific_inputs
+
+        parts.extend(scientific_inputs(scope, prepared, mutated_paths))
     for name in sorted(prepared):
         value = prepared[name]
         from shinobi.products import has_product_value, iter_product_paths, product_cache_value

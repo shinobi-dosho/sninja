@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, Strict, StringCons
 from pydantic_core import PydanticUndefined
 
 from shinobi.dataset_access import DatasetAccess
+from shinobi.scientific import XarrayDataset
 from shinobi.datasets import DatasetKind, DatasetType, FITSImage, FITSTable
 from shinobi.fits_access import FITSAccess
 from shinobi.steps.schema import Mutability, ParamMeta
@@ -154,7 +155,7 @@ def _has_model_instance(value: Any) -> bool:
     return False
 
 
-_SCALARS = {"str": str, "int": int, "float": float, "bool": bool, "path": Path, "none": type(None), "any": Any}
+_SCALARS = {"str": str, "int": int, "float": float, "bool": bool, "path": Path, "none": type(None), "any": Any, "xarray.dataset": XarrayDataset}
 _CONSTRAINTS = {name: getattr(annotated_types, name) for name in ("Gt", "Ge", "Lt", "Le", "MultipleOf", "MinLen", "MaxLen")}
 _CONSTRAINTS["Strict"] = Strict
 # Required fields flatten StringConstraints into pydantic's general metadata;
@@ -254,6 +255,7 @@ class TypeSpec(WireModel):
         "product_family",
         "product_member",
         "directory_bundle",
+        "xarray.dataset",
     ]
     args: tuple[TypeSpec, ...] = ()
     values: tuple[JsonValue, ...] = ()

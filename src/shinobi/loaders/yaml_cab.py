@@ -40,6 +40,7 @@ def adapt_cab(compiled: CompiledCab) -> Cab:
         output_patterns=[pattern(value) for value in compiled.output_patterns],
         dataset_accesses=_dataset_accesses(declarations.get("dataset_accesses"), cab=compiled.name),
         fits_accesses=_fits_accesses(declarations.get("fits_accesses"), cab=compiled.name),
+        scientific_contracts=declarations.get("scientific_contracts", []),
         derived_reads=declarations.get("derived_reads", {}),
     )
     return Cab(**data)
@@ -47,7 +48,14 @@ def adapt_cab(compiled: CompiledCab) -> Cab:
 
 def _compile(spec: CabSpec) -> Cab:
     try:
-        return adapt_cab(compiler.compile_cab(spec, type_bindings=TYPE_BINDINGS))
+        capabilities = {}
+        if spec.document.get("scientific_contracts"):
+            from dosho import validation
+
+            if not hasattr(validation, "SCIENTIFIC_CONTRACT_VERSION"):
+                raise CabLoadError(f"cab '{spec.name}' requires Dosho scientific contract support")
+            capabilities["scientific_contracts_version"] = 1
+        return adapt_cab(compiler.compile_cab(spec, type_bindings=TYPE_BINDINGS, **capabilities))
     except (DoshoLoadError, DatasetDeclarationError) as exc:
         raise CabLoadError(f"cab '{spec.name}': {exc}") from exc
     except ValidationError as exc:

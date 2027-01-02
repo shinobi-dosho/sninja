@@ -64,6 +64,10 @@ calling the shared formatter.
 Datasets
 --------
 
+.. autoclass:: shinobi.scientific.ScientificContract
+
+.. autoclass:: shinobi.scientific.ScientificPort
+
 .. autoclass:: shinobi.dataset_access.DatasetAddress
    :members:
 

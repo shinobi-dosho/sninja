@@ -220,6 +220,12 @@ def _build_graph(recipe: "Recipe") -> RecipeGraph:
 
                     if one_source.selection is not None and family_annotation(producer_scope.outputs_model.model_fields[one_source.field].annotation) is None:
                         raise RecipeGraphError("coordinate selection requires a family output")
+                    if getattr(step_scope, "scientific_contracts", None) and getattr(producer_scope, "scientific_contracts", None):
+                        from shinobi.scientific import wiring_conflict
+
+                        conflict = wiring_conflict(producer_scope, one_source.field, step_scope, field)
+                        if conflict is not None:
+                            raise RecipeGraphError(f"disjoint ArrayPact wiring {one_source.step}.{one_source.field} -> {ref.name}.{field}: {conflict}")
                     dep = index[one_source.step]
                     deps[i].add(dep)
                     dependents[dep].add(i)

@@ -138,6 +138,44 @@ snapshots do not recover that separate directory. See :doc:`concepts/datasets`
 for lifecycle limits. Declaration and argv checks alone do not establish
 native-tool concurrency or preservation safety.
 
+Scientific dataset contracts
+----------------------------
+
+A cab or atomic Python step can additionally declare ``scientific_contracts``.
+Each entry specifies a ``phase`` of ``input`` or ``output``, a serialised ArrayPact
+bundle, and a ``ports`` mapping from its member names to step fields and
+readers. Dosho preserves this data in its cab document. A matching executor
+and Dosho with scientific contract version 1 are required for these cabs.
+Existing cabs with no scientific declarations keep their cache identities.
+
+Install ``sninja[scientific,fits]`` for FITS cubes on Python 3.12 or 3.13,
+or ``sninja[scientific,ms]`` for selected spectral windows. The ``fits`` reader
+opens an indexed image HDU with a frequency WCS. The ``msv2`` reader follows
+the SPECTRAL_WINDOW table reference and reads one row selected by ``spw``.
+Both selectors default to zero. Each reader exposes channel centres as
+``nu`` with units and spectral frame. The ``xarray`` reader accepts an in-memory
+Dataset. Use an in-memory reference for a native MS step with this contract.
+The native executable receives its ordinary path arguments.
+
+Graph construction compares local producer and consumer guarantees for the
+same selected view and rejects provably disjoint schemas at aligned role
+locations. Runtime checks evaluate the full bundle, including relationships
+between ports. Inputs are checked before launching the executable. The output
+phase can use returned fields and input reference fields. A successful
+process must pass the check before its result can be committed. Invalid or
+incomplete evidence raises a step failure. Existing snapshot recovery handles
+protected writes.
+
+The skip key includes the bundle, selectors, and installed reader versions.
+Changing a scientific requirement forces a new decision even when the
+command and physical access declarations agree. A read-only MSv2 input contributes the actual centres, units and frame of
+the selected spectral window. Borrowed xarray inputs contribute a digest of
+their variables and attributes. With caching enabled, hashing a Dask-backed
+Dataset reads its blocks and gathers their digests. A native FITS path retains
+the established byte and generation identities. A cached result draws on the validated run
+and existing generation checks. In-memory values are local inputs; a detached
+recipe can pass native paths on shared storage.
+
 Paired verification
 -------------------
 
