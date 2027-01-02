@@ -736,11 +736,9 @@ def compute_cache_key(
             from shinobi.scientific import scientific_identity
 
             parts.append(scientific_identity(scope))
-        fields = {port.field for check in scope.scientific_contracts for port in check.ports.values() if port.reader == "xarray"}
-        for field in sorted(fields & prepared.keys()):
-            from dask.base import tokenize
+        from shinobi.scientific import scientific_inputs
 
-            parts.append(["xarray-input", field, tokenize(prepared[field], ensure_deterministic=True)])
+        parts.extend(scientific_inputs(scope, prepared, mutated_paths))
     for name in sorted(prepared):
         value = prepared[name]
         from shinobi.products import has_product_value, iter_product_paths, product_cache_value

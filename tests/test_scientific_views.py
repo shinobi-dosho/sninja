@@ -75,3 +75,30 @@ def test_msv2_uses_linked_table_selected_row_and_declared_frame_column(tmp_path)
         windows.putcell("NUM_CHAN", 1, 1)
     with pytest.raises(ValueError, match="NUM_CHAN"), open_scientific_view(path, "msv2", spw=1):
         pass
+
+
+def test_cache_identity_reads_selected_ms_channel_values(tmp_path):
+    import os
+    from types import SimpleNamespace
+    from shinobi.scientific import ScientificPort, scientific_inputs
+
+    pytest.importorskip("dask.array")
+    tables = pytest.importorskip("casacore.tables")
+    path = tmp_path / "visibility.ms"
+    with tables.default_ms(str(path)) as root:
+        root.addcols(tables.maketabdesc([tables.makearrcoldesc("DATA", 0j, ndim=2)]))
+    with tables.table(f"{path}::SPECTRAL_WINDOW", readonly=False, ack=False) as windows:
+        windows.addrows(1)
+        windows.putcell("NUM_CHAN", 0, 2)
+        windows.putcell("CHAN_FREQ", 0, [100e6, 101e6])
+        windows.putcell("MEAS_FREQ_REF", 0, 1)
+    port = ScientificPort(field="ms", reader="msv2")
+    scope = SimpleNamespace(scientific_contracts=[SimpleNamespace(ports={"product": port})], dataset_accesses=[])
+    before = scientific_inputs(scope, {"ms": path}, set())
+    timestamps = {file: file.stat() for file in path.rglob("*") if file.is_file()}
+    with tables.table(f"{path}::SPECTRAL_WINDOW", readonly=False, ack=False) as windows:
+        windows.putcell("CHAN_FREQ", 0, [100e6, 101.01e6])
+    for file, stat in timestamps.items():
+        assert file.stat().st_size == stat.st_size
+        os.utime(file, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert scientific_inputs(scope, {"ms": path}, set()) != before

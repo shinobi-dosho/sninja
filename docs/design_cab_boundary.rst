@@ -168,8 +168,11 @@ protected writes.
 
 The skip key includes the bundle, selectors, and installed reader versions.
 Changing a scientific requirement forces a new decision even when the
-command and physical access declarations agree. An in-memory Dataset input
-also contributes its Dask token. A cached result draws on the validated run
+command and physical access declarations agree. A read-only MSv2 input contributes the actual centres, units and frame of
+the selected spectral window. Borrowed xarray inputs contribute a digest of
+their variables and attributes. With caching enabled, hashing a Dask-backed
+Dataset reads its blocks and gathers their digests. A native FITS path retains
+the established byte and generation identities. A cached result draws on the validated run
 and existing generation checks. In-memory values are local inputs; a detached
 recipe can pass native paths on shared storage.
 

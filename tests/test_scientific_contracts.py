@@ -144,3 +144,29 @@ def test_zero_exit_writer_rolls_back_after_output_check(tmp_path, monkeypatch):
     with pytest.raises(DatasetLifecycleViolationError, match="output contract"):
         change_frame(image=image, cache_dir=str(tmp_path / "cache"))
     assert image.read_bytes() == before
+
+
+def test_lazy_xarray_cache_observes_backing_values(tmp_path, monkeypatch):
+    from dask import delayed
+    import dask.array as da
+    import numpy as np
+    from shinobi.steps.schema import ParamMeta
+
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "centres.npy"
+    np.save(path, [100.0, 101.0])
+    centres = da.from_delayed(delayed(np.load, pure=True)(str(path)), (2,), float)
+    data = xr.Dataset(coords={"nu": ("channel", centres, {"units": "MHz", "observer": "LSRK"})})
+    cab = Cab(
+        name="lazy",
+        command="true",
+        inputs_model=Control,
+        outputs_model=Empty,
+        field_meta={"band": ParamMeta(pass_to_command=False)},
+        scientific_contracts=[requirement("input", band(), reader="xarray", field="band")],
+    )
+    assert cab(band=data, cache=True).success
+    assert cab(band=data, cache=True).cached
+    np.save(path, [-1.0, 101.0])
+    with pytest.raises(DatasetLifecycleViolationError, match="input contract"):
+        cab(band=data, cache=True)

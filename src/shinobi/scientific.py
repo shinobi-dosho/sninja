@@ -145,3 +145,45 @@ def scientific_identity(cab) -> list:
     if "msv2" in readers:
         packages.add("python-casacore")
     return ["scientific-v1", [c.model_dump(mode="json") for c in cab.scientific_contracts], {p: version(p) for p in sorted(packages)}]
+
+
+def _dataset_token(dataset):
+    """Hash observed data, including the values behind a lazy array's task graph."""
+    from dask import compute, delayed
+    from dask.array import Array
+    from dask.base import tokenize
+    import xarray as xr
+
+    if not isinstance(dataset, xr.Dataset):
+        raise TypeError("the xarray scientific reader requires an xarray.Dataset")
+    variables = []
+    for name, variable in sorted(dataset.variables.items()):
+        data = variable.data
+        if isinstance(data, Array):
+            # Reduce each chunk to a digest before gathering. Computing the
+            # whole array here would put its full contents in the driver.
+            digests = [delayed(tokenize)(block, ensure_deterministic=True) for block in data.to_delayed().flat]
+            values = (data.dtype, data.chunks, compute(*digests))
+        else:
+            values = tokenize(data, ensure_deterministic=True)
+        variables.append((name, variable.dims, variable.attrs, values))
+    return tokenize(dataset.attrs, sorted(dataset.coords), variables, ensure_deterministic=True)
+
+
+def scientific_inputs(scope, prepared, mutated_paths) -> list:
+    """Add value evidence for inputs outside native FITS byte or writer lineage coverage."""
+    from shinobi.scientific_views import open_scientific_view
+
+    ports = {(port.field, port.reader, port.spw) for check in scope.scientific_contracts for port in check.ports.values() if port.field in prepared}
+    reads = {access.field for access in scope.dataset_accesses if access.mode.value == "read"}
+    parts = []
+    for field, reader, spw in sorted(ports):
+        if reader == "xarray":
+            parts.append(["xarray-values", field, _dataset_token(prepared[field])])
+        elif reader == "msv2" and (field not in mutated_paths or field in reads):
+            # Casacore can replace values without changing file sizes, and a
+            # synchronised dataset can preserve timestamps. Observe the row
+            # actually named in the contract, including its frame and units.
+            with open_scientific_view(prepared[field], reader, spw=spw) as view:
+                parts.append(["msv2-spectral-window", field, spw, _dataset_token(view)])
+    return parts
